@@ -684,3 +684,76 @@ export async function startDueReview(numQuestions: number): Promise<Question[]> 
   if (error || !due || due.length === 0) return [];
   return startReviewExam(due.map(r => r.question_id));
 }
+
+export type ActivityRow = { created_at: string; total: number };
+
+/** Exámenes completados en los últimos `days` días (para el mapa de actividad y el objetivo diario). */
+export async function getActivity(days = 140): Promise<ActivityRow[]> {
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return [];
+  const since = new Date(Date.now() - (days + 1) * 24 * 60 * 60 * 1000).toISOString();
+  const { data } = await supabase
+    .from('exam_attempts')
+    .select('created_at, total')
+    .eq('user_id', user.id)
+    .gte('created_at', since)
+    .order('created_at', { ascending: false })
+    .limit(3000);
+  return (data ?? []) as ActivityRow[];
+}
+
+/**
+ * Sesión de refuerzo: mezcla lo que toca repasar hoy (repetición espaciada) con las preguntas
+ * que más fallas, en una sola tanda corta. No gasta el ciclo de no-repetición.
+ */
+export async function startBoostSession(numQuestions = 20): Promise<Question[]> {
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) throw new Error('No autenticado');
+
+  const chosen: string[] = [];
+  const taken = new Set<string>();
+  const add = (ids: string[], max: number) => {
+    for (const id of ids) {
+      if (chosen.length >= max) break;
+      if (!taken.has(id)) { taken.add(id); chosen.push(id); }
+    }
+  };
+
+  // 1) Lo que toca repasar hoy (hasta la mitad de la sesión). Si la migración 10 no está, se omite.
+  const { data: due, error } = await supabase
+    .from('question_stats')
+    .select('question_id')
+    .eq('user_id', user.id)
+    .lte('due_at', new Date().toISOString())
+    .order('due_at', { ascending: true })
+    .limit(Math.ceil(numQuestions / 2));
+  if (!error && due) add(due.map(r => r.question_id), Math.ceil(numQuestions / 2));
+
+  // 2) Las más falladas, hasta completar la sesión.
+  const statRows: { question_id: string; seen: number; correct: number }[] = [];
+  const PAGE = 1000;
+  for (let from = 0; ; from += PAGE) {
+    const { data } = await supabase
+      .from('question_stats')
+      .select('question_id, seen, correct')
+      .eq('user_id', user.id)
+      .gt('seen', 0)
+      .range(from, from + PAGE - 1);
+    if (!data || data.length === 0) break;
+    statRows.push(...data);
+    if (data.length < PAGE) break;
+  }
+  const weak = statRows
+    .filter(r => r.correct < r.seen && !taken.has(r.question_id))
+    .map(r => ({ id: r.question_id, weakness: 1 - r.correct / r.seen }))
+    .sort((a, b) => b.weakness - a.weakness);
+  const pool = shuffle(weak.slice(0, Math.max(numQuestions * 3, numQuestions)));
+  add(pool.map(w => w.id), numQuestions);
+
+  if (chosen.length === 0) return [];
+  const { data: questions } = await supabase.from('questions').select('*').in('id', chosen);
+  const byId = new Map((questions ?? []).map(q => [q.id, q as Question]));
+  return shuffle(chosen.map(id => byId.get(id)!).filter(Boolean));
+}

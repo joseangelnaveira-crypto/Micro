@@ -84,3 +84,21 @@ test('examen con corrección al final: saltar, volver y terminar', async ({ page
   await expect(page.getByText('Revisión del examen')).toBeVisible();
   expect(errors, `Errores de página: ${errors.join(' | ')}`).toEqual([]);
 });
+
+test('sesión de refuerzo arranca un examen', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+
+  await page.goto('/login');
+  await page.waitForLoadState('networkidle');
+  await page.getByLabel('Email').fill(email!);
+  await page.getByLabel('Contraseña', { exact: true }).fill(password!);
+  await page.getByRole('button', { name: 'Entrar' }).click();
+  await expect(page.getByText('Generar examen').first()).toBeVisible({ timeout: 60_000 });
+
+  const boost = page.getByRole('button', { name: /Sesión de refuerzo/ });
+  await expect(boost).toBeEnabled({ timeout: 60_000 }); // se activa cuando cargan las estadísticas
+  await boost.click();
+  await expect(page.getByText(/PREGUNTA 1 \/ \d+/)).toBeVisible({ timeout: 60_000 });
+  expect(errors, `Errores de página: ${errors.join(' | ')}`).toEqual([]);
+});

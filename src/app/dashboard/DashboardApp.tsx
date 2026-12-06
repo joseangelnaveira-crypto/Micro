@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import type { Question, ExamAttempt, BankMeta, FinishExamPayload } from '@/lib/exam-types';
-import { startExam, startReviewExam, startSmartReview, startOfficialExam, startDueReview, getDueCount, finishExam, getHistory, getStudyStats, searchQuestions, getCycleProgress, deleteExamAttempt, reportQuestionError, setExamDate as setExamDateAction, getStreak, type StudyStats, type StreakInfo } from './actions';
+import { startExam, startReviewExam, startSmartReview, startOfficialExam, startDueReview, getDueCount, finishExam, getHistory, getStudyStats, searchQuestions, getCycleProgress, deleteExamAttempt, reportQuestionError, setExamDate as setExamDateAction, getStreak, getActivity, startBoostSession, type StudyStats, type StreakInfo, type ActivityRow } from './actions';
 import {
   offlineStartExam, offlineStartReviewExam, offlineStartSmartReview, offlineSearchQuestions,
 } from '@/lib/offline/exam-engine';
@@ -27,6 +27,7 @@ import QuestionText from '@/components/QuestionText';
 import QuestionNote from '@/components/QuestionNote';
 import ExamReview, { type ReviewItem } from './ExamReview';
 import StudyInsights from './StudyInsights';
+import ActivityMap, { questionsPerDay, dayKey } from './ActivityMap';
 import { formatDuration, formatDate, examComposition, StatBlock, CompositionTags, TrendChart } from './dashboard-parts';
 
 import { hasPushSubscription } from './push-actions';
@@ -73,6 +74,7 @@ const PROGRESS_KEY = 'academia_exam_progress_v1';
 const DARK_MODE_KEY = 'academia_dark_mode';
 
 const RING_LEN = 2 * Math.PI * 52;
+const GOAL_OPTIONS = [20, 40, 60, 100, 150];
 
 export default function DashboardApp({
   displayName, isAdmin, initialMeta, userId, initialExamDate,
@@ -126,6 +128,19 @@ export default function DashboardApp({
   const [remindersBusy, setRemindersBusy] = useState(false);
 
   const [streak, setStreak] = useState<StreakInfo | null>(null);
+  const [activity, setActivity] = useState<ActivityRow[] | null>(null);
+  const [dailyGoal, setDailyGoal] = useState(40);
+  useEffect(() => {
+    try {
+      const v = Number(localStorage.getItem('academia_daily_goal'));
+      if (GOAL_OPTIONS.includes(v)) setDailyGoal(v);
+    } catch { /* sin almacenamiento */ }
+  }, []);
+  function cycleDailyGoal() {
+    const next = GOAL_OPTIONS[(GOAL_OPTIONS.indexOf(dailyGoal) + 1) % GOAL_OPTIONS.length];
+    setDailyGoal(next);
+    try { localStorage.setItem('academia_daily_goal', String(next)); } catch { /* noop */ }
+  }
   const [commandOpen, setCommandOpen] = useState(false);
   const [confettiTrigger, setConfettiTrigger] = useState(0);
 
@@ -290,6 +305,7 @@ export default function DashboardApp({
   function buildPaletteActions(): PaletteAction[] {
     return [
       { id: 'start-exam', label: 'Empezar examen nuevo', icon: <FlaskConical className="size-4" />, hint: '', onRun: () => handleStartExam() },
+      { id: 'boost', label: 'Sesión de refuerzo (20 preguntas)', icon: <Zap className="size-4" />, onRun: () => handleBoost() },
       { id: 'smart', label: 'Repaso inteligente', icon: <Zap className="size-4" />, onRun: () => handleSmartReview() },
       { id: 'history', label: 'Ver historial de exámenes', icon: <HistoryIcon className="size-4" />, onRun: () => { const el = document.getElementById('section-history'); el?.scrollIntoView({ behavior: 'smooth' }); (el?.querySelector('details') as HTMLDetailsElement | null)?.setAttribute('open', ''); } },
       { id: 'stats', label: 'Ver estadísticas', icon: <BarChart3 className="size-4" />, onRun: () => { const el = document.getElementById('section-stats'); el?.scrollIntoView({ behavior: 'smooth' }); (el?.querySelector('details') as HTMLDetailsElement | null)?.setAttribute('open', ''); } },
@@ -321,6 +337,7 @@ export default function DashboardApp({
     setHistory(h);
     setLoadingHistory(false);
     getStreak().then(setStreak).catch(() => { /* noop */ });
+    getActivity().then(setActivity).catch(() => { /* noop */ });
   }
 
   async function refreshStats() {
@@ -471,6 +488,15 @@ export default function DashboardApp({
     const questions = isOnline ? await startSmartReview(params) : await offlineStartSmartReview(params);
     setStarting(false);
     if (questions.length === 0) { if (!isOnline) offlineBankBlocked(); return; }
+    handleStart(questions, false);
+  }
+
+  async function handleBoost() {
+    if (!isOnline) { showAlert('La sesión de refuerzo necesita conexión.'); return; }
+    setStarting(true);
+    const questions = await startBoostSession(20);
+    setStarting(false);
+    if (questions.length === 0) { showAlert('Todavía no hay nada que reforzar: haz algún examen y vuelve.'); return; }
     handleStart(questions, false);
   }
 
@@ -1328,6 +1354,9 @@ export default function DashboardApp({
           ? Math.round(((globalCycle.total - globalCycle.unseen) / globalCycle.total) * 100)
           : null;
         const HERO_RING = 2 * Math.PI * 52;
+        const todayCount = activity ? (questionsPerDay(activity).get(dayKey(new Date())) ?? 0) : null;
+        const goalDone = todayCount !== null && todayCount >= dailyGoal;
+        const ringPct = todayCount !== null ? Math.min(100, Math.round((todayCount / dailyGoal) * 100)) : (cyclePct ?? 0);
         return (
           <section className="hero-card anim-fade-up relative mb-4 overflow-hidden rounded-[1.75rem] p-6 text-white md:p-9" style={{ animationDelay: '40ms' }}>
             <span className="hero-orb anim-float" style={{ top: -70, right: -50, width: 260, height: 260, background: '#FF7AD9' }} />
@@ -1350,24 +1379,55 @@ export default function DashboardApp({
                   <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" aria-hidden="true" />
                 </button>
               </div>
-              {cyclePct !== null && (
+              {(todayCount !== null || cyclePct !== null) && (
                 <div className="flex flex-none items-center gap-4 md:flex-col md:gap-2">
                   <div className="relative size-[116px] md:size-[140px]">
-                    <svg viewBox="0 0 120 120" className="size-full -rotate-90" role="img" aria-label={`Ciclo completado al ${cyclePct}%`}>
+                    <svg viewBox="0 0 120 120" className="size-full -rotate-90" role="img" aria-label={todayCount !== null ? `Hoy ${todayCount} de ${dailyGoal} preguntas` : `Ciclo completado al ${cyclePct}%`}>
                       <circle cx="60" cy="60" r="52" fill="none" stroke="rgba(255,255,255,0.22)" strokeWidth="9" />
                       <circle
-                        cx="60" cy="60" r="52" fill="none" stroke="#fff" strokeWidth="9" strokeLinecap="round"
+                        key={todayCount !== null ? 'goal' : 'cycle'}
+                        cx="60" cy="60" r="52" fill="none" stroke={goalDone ? '#FFE08A' : '#fff'} strokeWidth="9" strokeLinecap="round"
                         className="anim-ring"
                         strokeDasharray={HERO_RING}
-                        strokeDashoffset={HERO_RING * (1 - cyclePct / 100)}
+                        strokeDashoffset={HERO_RING * (1 - ringPct / 100)}
                         style={{ ['--ring-len' as string]: HERO_RING }}
                       />
                     </svg>
-                    <div className="absolute inset-0 flex items-center justify-center font-mono text-[28px] font-extrabold tabular-nums md:text-[32px]">
-                      <AnimatedNumber value={cyclePct} duration={1100} />%
+                    <div className="absolute inset-0 flex flex-col items-center justify-center font-mono font-extrabold tabular-nums">
+                      {todayCount !== null ? (
+                        goalDone ? (
+                          <>
+                            <Check className="anim-icon-pop size-7 text-[#FFE08A] md:size-8" strokeWidth={3} aria-hidden="true" />
+                            <span className="text-[13px] md:text-[14px]">{todayCount}/{dailyGoal}</span>
+                          </>
+                        ) : (
+                          <>
+                            <span className="text-[28px] leading-none md:text-[32px]"><AnimatedNumber value={todayCount} duration={1100} /></span>
+                            <span className="text-[11px] font-semibold text-white/70">de {dailyGoal}</span>
+                          </>
+                        )
+                      ) : (
+                        <span className="text-[28px] md:text-[32px]"><AnimatedNumber value={cyclePct ?? 0} duration={1100} />%</span>
+                      )}
                     </div>
                   </div>
-                  <p className="text-[12px] font-semibold uppercase tracking-[1.2px] text-white/75">Banco visto<br className="hidden md:block" /> en este ciclo</p>
+                  {todayCount !== null ? (
+                    <div className="flex flex-col items-start gap-1 md:items-center">
+                      <p className="text-[12px] font-semibold uppercase tracking-[1.2px] text-white/80">
+                        {goalDone ? '¡Meta cumplida!' : 'Objetivo de hoy'}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={cycleDailyGoal}
+                        className="rounded-full bg-white/15 px-3 py-1 text-[11.5px] font-bold outline-none backdrop-blur transition-colors hover:bg-white/25 focus-visible:ring-[3px] focus-visible:ring-white/60"
+                        title="Cambiar el objetivo diario de preguntas"
+                      >
+                        Meta: {dailyGoal} preguntas ✎
+                      </button>
+                    </div>
+                  ) : (
+                    <p className="text-[12px] font-semibold uppercase tracking-[1.2px] text-white/75">Banco visto<br className="hidden md:block" /> en este ciclo</p>
+                  )}
                 </div>
               )}
             </div>
@@ -1638,7 +1698,14 @@ export default function DashboardApp({
               {starting ? 'Generando…' : 'Empezar examen'}
             </Button>
           </div>
-          <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
+          <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+            <Button
+              type="button" variant="secondary" size="sm"
+              disabled={starting || !smartAvailable} onClick={handleBoost}
+              title="20 preguntas: lo que toca repasar hoy más lo que más fallas"
+            >
+              <Zap className="size-3.5" /> Sesión de refuerzo
+            </Button>
             <Button
               type="button" variant="outline" size="sm"
               disabled={starting || !smartAvailable} onClick={handleSmartReview}
@@ -1699,6 +1766,7 @@ export default function DashboardApp({
                         />
                       )}
                     </div>
+                    {activity && <ActivityMap rows={activity} goal={dailyGoal} />}
                     <p className="mb-5 text-[13.5px] leading-relaxed text-muted-foreground">
                       {passCount} de {totalExams} exámenes por encima de la nota de corte · {studyStats.totalAnswered} preguntas respondidas en total.
                       {streak && streak.longest > streak.current && streak.longest > 2 && (

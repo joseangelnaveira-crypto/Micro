@@ -16,7 +16,8 @@ for (const [name, size, dark] of [['movil', { width: 390, height: 844 }, false],
     await page.getByLabel('Contraseña', { exact: true }).fill(password!);
     await page.getByRole('button', { name: 'Entrar' }).click();
     await page.getByText('Generar examen').first().waitFor({ timeout: 60_000 });
-    await page.waitForTimeout(2500);
+    await page.getByText(/Objetivo de hoy|Meta cumplida/).first().waitFor({ timeout: 40_000 }).catch(() => {});
+    await page.waitForTimeout(2000);
     await page.screenshot({ path: `e2e-capturas/${name}-inicio.png`, fullPage: true });
     const stats = page.getByText('Estadísticas de estudio').first();
     await stats.waitFor({ timeout: 20_000 }).catch(() => {});
