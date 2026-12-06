@@ -128,6 +128,7 @@ export default function DashboardApp({
   const [remindersBusy, setRemindersBusy] = useState(false);
 
   const [streak, setStreak] = useState<StreakInfo | null>(null);
+  const touchRef = useRef<{ x: number; y: number } | null>(null);
   const [activity, setActivity] = useState<ActivityRow[] | null>(null);
   const [dailyGoal, setDailyGoal] = useState(40);
   useEffect(() => {
@@ -593,6 +594,7 @@ export default function DashboardApp({
     setSelected(letter);
     setChecked(true);
     const q = examQuestions[currentIndex];
+    try { navigator.vibrate?.(letter === q.correct ? 12 : [30, 40, 30]); } catch { /* sin vibración */ }
     const newResults = [...results, { question: q, selected: letter, isCorrect: letter === q.correct }];
     setResults(newResults);
     persistProgress({ selected: letter, checked: true, results: newResults });
@@ -832,8 +834,8 @@ export default function DashboardApp({
     </Dialog>
   );
 
-  const container = 'mx-auto max-w-[880px] px-3.5 pt-4 pb-10 md:px-5 md:pt-7 md:pb-12';
-  const homeContainer = 'mx-auto max-w-[1040px] px-3.5 pt-5 pb-28 md:px-5 md:pt-8 md:pb-16';
+  const container = 'anim-fade mx-auto max-w-[880px] px-3.5 pt-4 pb-10 md:px-5 md:pt-7 md:pb-12';
+  const homeContainer = 'anim-fade mx-auto max-w-[1040px] px-3.5 pt-5 pb-28 md:px-5 md:pt-8 md:pb-16';
 
   function goToSection(target: HeaderTarget) {
     if (target === 'home') { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
@@ -882,9 +884,11 @@ export default function DashboardApp({
             </DialogFooter>
           </DialogContent>
         </Dialog>
-        <Card className="anim-fade">
-          <CardContent>
-            <div className="mb-1.5 flex justify-between font-mono text-xs font-semibold text-muted-foreground">
+        <div
+          className="sticky top-2 z-30 mb-3 rounded-2xl border border-border bg-card/85 px-4 py-3 shadow-[var(--shadow-paper)] backdrop-blur-xl"
+          style={{ top: 'max(0.5rem, env(safe-area-inset-top))' }}
+        >
+            <div className="mb-2 flex justify-between font-mono text-xs font-semibold text-muted-foreground">
               <span>PREGUNTA {currentIndex + 1} / {total}</span>
               {timeLimitRef.current > 0 ? (() => {
                 const remainingMs = Math.max(0, timeLimitRef.current * 60 * 1000 - currentElapsed());
@@ -899,12 +903,31 @@ export default function DashboardApp({
               )}
               <span>{real ? `CONTESTADAS ${answeredCount}` : `ACIERTOS ${scoreSoFar}`}</span>
             </div>
-            <div className="mb-4 h-[9px] overflow-hidden rounded-full bg-muted">
+            <div className="h-[7px] overflow-hidden rounded-full bg-muted">
               <div
                 className="h-full rounded-full bg-gradient-to-r from-[#7A55FF] via-[#A04DEB] to-[#FF7AD9] transition-all duration-500 ease-out"
                 style={{ width: `${pct}%` }}
               />
             </div>
+        </div>
+        <Card
+          className="anim-fade max-sm:border-0 max-sm:bg-transparent max-sm:py-0 max-sm:shadow-none"
+          onTouchStart={e => { const t = e.touches[0]; touchRef.current = { x: t.clientX, y: t.clientY }; }}
+          onTouchEnd={e => {
+            const start = touchRef.current; touchRef.current = null;
+            if (!start) return;
+            const tag = (e.target as HTMLElement).tagName;
+            if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag)) return;
+            const t = e.changedTouches[0];
+            const dx = t.clientX - start.x, dy = t.clientY - start.y;
+            if (Math.abs(dx) < 70 || Math.abs(dy) > 60) return;
+            if (dx < 0) { // deslizar a la izquierda: siguiente
+              if (real) goTo(currentIndex + 1);
+              else if (checked && !finishing) nextQuestion();
+            } else if (real) goTo(currentIndex - 1);
+          }}
+        >
+          <CardContent className="max-sm:px-0">
             {timeLimitRef.current > 0 && (() => {
               const expected = Math.floor((total * currentElapsed()) / (timeLimitRef.current * 60 * 1000));
               const diff = answeredCount - expected;
@@ -936,7 +959,7 @@ export default function DashboardApp({
                 ))}
               </div>
             )}
-            <div className={cn('mb-3.5 flex flex-wrap gap-1.5', real && 'hidden')}>
+            <div className={cn('mb-3.5 flex flex-wrap gap-1.5', (real || total > 40) && 'hidden')}>
               {examQuestions.map((qq, i) => {
                 const r = results.find(res => res.question.id === qq.id);
                 const qFlagged = flagged.has(qq.id);
@@ -992,10 +1015,10 @@ export default function DashboardApp({
             <div className="flex flex-col gap-2">
               {options.map(([letter, text], optIndex) => {
                 let stateClass = '';
-                if (real && mineNow === letter) stateClass = 'border-secondary bg-secondary/10';
+                if (real && mineNow === letter) stateClass = 'border-secondary bg-[color-mix(in_srgb,var(--secondary)_10%,var(--card))]';
                 if (checked) {
-                  if (letter === q.correct) stateClass = 'anim-glow-ok border-success bg-success/10';
-                  else if (letter === selected) stateClass = 'anim-shake border-destructive bg-destructive/10';
+                  if (letter === q.correct) stateClass = 'anim-glow-ok border-success bg-[color-mix(in_srgb,var(--success)_10%,var(--card))]';
+                  else if (letter === selected) stateClass = 'anim-shake border-destructive bg-[color-mix(in_srgb,var(--destructive)_10%,var(--card))]';
                 } else {
                   stateClass = cn(stateClass, 'anim-fade-up');
                 }
@@ -1046,7 +1069,7 @@ export default function DashboardApp({
               <div
                 className={cn(
                   'anim-pop mt-3 rounded-2xl border p-4 text-[14.5px] leading-relaxed',
-                  selected === q.correct ? 'border-success bg-success/10 text-success' : 'border-destructive bg-destructive/10 text-destructive'
+                  selected === q.correct ? 'border-success bg-[color-mix(in_srgb,var(--success)_10%,var(--card))] text-success' : 'border-destructive bg-[color-mix(in_srgb,var(--destructive)_10%,var(--card))] text-destructive'
                 )}
               >
                 <span className="mb-1.5 block text-[12.5px] font-extrabold uppercase tracking-wide">
