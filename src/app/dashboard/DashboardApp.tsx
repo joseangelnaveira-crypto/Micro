@@ -129,6 +129,32 @@ export default function DashboardApp({
 
   const [streak, setStreak] = useState<StreakInfo | null>(null);
   const touchRef = useRef<{ x: number; y: number } | null>(null);
+  const explRef = useRef<HTMLDivElement | null>(null);
+  // Al cambiar de pregunta, arriba del todo (si se bajó a leer la explicación).
+  useEffect(() => {
+    if (screen === 'exam') window.scrollTo({ top: 0 });
+  }, [currentIndex, screen]);
+  // En móvil: unos segundos para ver la correcta/incorrecta y después aparece la explicación y baja sola a ella.
+  const [isNarrow, setIsNarrow] = useState(false);
+  const [explFor, setExplFor] = useState<number | null>(null);
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 639px)');
+    const update = () => setIsNarrow(mq.matches);
+    update();
+    mq.addEventListener('change', update);
+    return () => mq.removeEventListener('change', update);
+  }, []);
+  useEffect(() => {
+    if (screen !== 'exam' || !checked || realModeRef.current || !isNarrow) return;
+    const t = setTimeout(() => {
+      setExplFor(currentIndex);
+      const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        explRef.current?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+      }));
+    }, 2500);
+    return () => clearTimeout(t);
+  }, [checked, screen, currentIndex, isNarrow]);
   const [activity, setActivity] = useState<ActivityRow[] | null>(null);
   const [dailyGoal, setDailyGoal] = useState(40);
   useEffect(() => {
@@ -856,6 +882,7 @@ export default function DashboardApp({
     const pct = Math.round(((real ? answeredCount : currentIndex) / total) * 100);
     const mineNow = real ? realAnswers[q.id] ?? null : null;
     const isFlagged = flagged.has(q.id);
+    const showExpl = checked && (!isNarrow || real || explFor === currentIndex);
     const options: [string, string][] = [
       ['A', q.option_a], ['B', q.option_b], ['C', q.option_c], ['D', q.option_d],
     ];
@@ -885,7 +912,7 @@ export default function DashboardApp({
           </DialogContent>
         </Dialog>
         <div
-          className="sticky top-2 z-30 mb-3 rounded-2xl border border-border bg-card/85 px-4 py-3 shadow-[var(--shadow-paper)] backdrop-blur-xl"
+          className="sticky top-2 z-30 mb-3 rounded-2xl border border-border bg-card/85 px-4 py-2.5 shadow-[var(--shadow-paper)] backdrop-blur-xl"
           style={{ top: 'max(0.5rem, env(safe-area-inset-top))' }}
         >
             <div className="mb-2 flex justify-between font-mono text-xs font-semibold text-muted-foreground">
@@ -959,7 +986,7 @@ export default function DashboardApp({
                 ))}
               </div>
             )}
-            <div className={cn('mb-3.5 flex flex-wrap gap-1.5', (real || total > 40) && 'hidden')}>
+            <div className={cn('mb-3.5 flex flex-wrap gap-1.5', (real || total > 40) && 'hidden', 'max-sm:hidden')}>
               {examQuestions.map((qq, i) => {
                 const r = results.find(res => res.question.id === qq.id);
                 const qFlagged = flagged.has(qq.id);
@@ -976,9 +1003,10 @@ export default function DashboardApp({
                 );
               })}
             </div>
-            {composition.length > 1 && <CompositionTags composition={composition} className="mb-3.5" />}
+            {composition.length > 1 && <CompositionTags composition={composition} className="mb-3.5 max-sm:hidden" />}
             <div key={currentIndex} className="anim-slide">
-            <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+            <div>
+            <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 max-sm:mb-2">
               <Badge variant="secondary" className="max-w-full whitespace-normal">{q.source} · {q.topic}</Badge>
               <div className="ml-auto flex items-center gap-1.5">
                 <Button
@@ -1010,7 +1038,7 @@ export default function DashboardApp({
                 className="mb-4 max-h-[280px] w-full rounded-2xl border border-border object-contain bg-background"
               />
             )}
-            <QuestionText text={q.question} className="mb-5 text-[19px] font-bold leading-relaxed tracking-tight sm:text-xl" caseClassName="mb-4" />
+            <QuestionText text={q.question} className="mb-5 text-[17px] font-bold leading-snug tracking-tight max-sm:mb-3.5 sm:text-xl sm:leading-relaxed" caseClassName="mb-4" />
 
             <div className="flex flex-col gap-2">
               {options.map(([letter, text], optIndex) => {
@@ -1031,7 +1059,7 @@ export default function DashboardApp({
                     style={!checked ? { animationDelay: `${60 + optIndex * 55}ms` } : undefined}
                     onClick={() => selectOption(letter)}
                     className={cn(
-                      'flex w-full items-center gap-3 rounded-2xl border border-input bg-card px-4 py-3.5 text-left text-[15px] font-medium leading-snug text-foreground transition-all outline-none',
+                      'flex w-full items-center gap-3 rounded-2xl border border-input bg-card px-4 py-3.5 text-left text-[15px] font-medium leading-snug text-foreground transition-all outline-none max-sm:gap-2.5 max-sm:px-3.5 max-sm:py-3 max-sm:text-[14.5px]',
                       'hover:border-secondary hover:-translate-y-px hover:shadow-md disabled:cursor-default disabled:hover:translate-y-0 disabled:hover:shadow-none',
                       'focus-visible:ring-[3px] focus-visible:ring-ring/40 focus-visible:border-secondary',
                       stateClass
@@ -1065,10 +1093,13 @@ export default function DashboardApp({
               })}
             </div>
 
-            {checked && (
+            </div>
+
+            {showExpl && (
               <div
+                ref={explRef}
                 className={cn(
-                  'anim-pop mt-3 rounded-2xl border p-4 text-[14.5px] leading-relaxed',
+                  'anim-pop mt-3 scroll-mt-[84px] rounded-2xl border p-4 text-[14.5px] leading-relaxed',
                   selected === q.correct ? 'border-success bg-[color-mix(in_srgb,var(--success)_10%,var(--card))] text-success' : 'border-destructive bg-[color-mix(in_srgb,var(--destructive)_10%,var(--card))] text-destructive'
                 )}
               >
@@ -1088,7 +1119,7 @@ export default function DashboardApp({
                 )}
               </div>
             )}
-            {checked && <QuestionNote questionId={q.id} disabled={!isOnline} />}
+            {showExpl && <QuestionNote questionId={q.id} disabled={!isOnline} />}
             </div>
 
             <p className="mt-4 hidden text-center text-[11.5px] text-muted-foreground md:block">
