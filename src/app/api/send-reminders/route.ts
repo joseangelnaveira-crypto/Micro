@@ -7,12 +7,36 @@
 // variable de entorno existe en el proyecto.
 
 import { NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import webpush from 'web-push';
 
 const INACTIVITY_DAYS = 3;
 const REMINDER_COOLDOWN_DAYS = 3;
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+const DEFAULT_BODY = 'Llevas unos días sin repasar. Vuelve cuando puedas, tus preguntas te esperan.';
+
+/** Mensaje con datos concretos (repasos pendientes, días hasta la convocatoria). Si algo falla, el genérico. */
+async function buildReminderBody(supabase: SupabaseClient, uid: string): Promise<string> {
+  const parts: string[] = [];
+  try {
+    const { count, error } = await supabase
+      .from('question_stats')
+      .select('question_id', { count: 'exact', head: true })
+      .eq('user_id', uid)
+      .lte('due_at', new Date().toISOString());
+    if (!error && count && count > 0) parts.push(`Tienes ${count} ${count === 1 ? 'pregunta' : 'preguntas'} para repasar hoy.`);
+  } catch { /* columna sin migrar: se omite */ }
+  try {
+    const { data, error } = await supabase.from('profiles').select('exam_date').eq('id', uid).maybeSingle();
+    const examDate = !error ? (data as { exam_date?: string | null } | null)?.exam_date : null;
+    if (examDate) {
+      const days = Math.ceil((new Date(examDate + 'T00:00:00').getTime() - Date.now()) / DAY_MS);
+      if (days > 0 && days <= 120) parts.push(`Faltan ${days} ${days === 1 ? 'día' : 'días'} para la convocatoria.`);
+    }
+  } catch { /* sin fecha */ }
+  return parts.length > 0 ? parts.join(' ') + ' Un examen corto basta para mantener el ritmo.' : DEFAULT_BODY;
+}
 
 export async function GET(request: Request) {
   const secret = process.env.CRON_SECRET;
@@ -88,6 +112,7 @@ export async function GET(request: Request) {
   for (const uid of usersToNotify) {
     const userSubs = subs.filter(s => s.user_id === uid);
     let sentOk = false;
+    const body = await buildReminderBody(supabase, uid);
 
     for (const sub of userSubs) {
       try {
@@ -98,7 +123,7 @@ export async function GET(request: Request) {
           },
           JSON.stringify({
             title: 'Academia de Microbiología',
-            body: 'Llevas unos días sin repasar. Vuelve cuando puedas, tus preguntas te esperan.',
+            body,
             url: '/dashboard',
           })
         );
