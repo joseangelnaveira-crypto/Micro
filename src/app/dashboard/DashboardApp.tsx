@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Question, ExamAttempt, BankMeta, FinishExamPayload } from '@/lib/exam-types';
 import { startExam, startReviewExam, startSmartReview, startOfficialExam, startDueReview, getDueCount, finishExam, getHistory, getStudyStats, searchQuestions, getCycleProgress, deleteExamAttempt, reportQuestionError, setExamDate as setExamDateAction, getStreak, getActivity, startBoostSession, type StudyStats, type StreakInfo, type ActivityRow } from './actions';
 import {
@@ -20,9 +20,16 @@ import { Textarea } from '@/components/ui/textarea';
 import AppSelect from '@/components/ui/app-select';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { Badge } from '@/components/ui/badge';
-import { Sun, Moon, WifiOff, Trash2, Bell, BellOff, Check, X, Flag, Flame, FlaskConical, History as HistoryIcon, BarChart3, Zap, TriangleAlert, Sparkles, ArrowRight, CalendarDays, ChevronRight } from 'lucide-react';
+import { Sun, Moon, WifiOff, Trash2, Bell, BellOff, Check, X, Flag, Flame, FlaskConical, History as HistoryIcon, BarChart3, Zap, TriangleAlert, Sparkles, ArrowRight, CalendarDays, ChevronRight, Lightbulb, Trophy } from 'lucide-react';
 import CommandPalette, { type PaletteAction } from '@/components/CommandPalette';
 import Confetti from '@/components/Confetti';
+import Toaster, { type ToastItem } from '@/components/Toaster';
+import Achievements, { ACHIEVEMENT_ICONS } from '@/components/Achievements';
+import PetriProgress from '@/components/PetriProgress';
+import { computeAchievements } from '@/lib/achievements';
+import { factOfTheDay } from '@/lib/microfacts';
+import { withTransition } from '@/lib/view-transition';
+import { applyAccent, loadAccent, saveAccent, type AccentId } from '@/lib/accent';
 import QuestionText from '@/components/QuestionText';
 import QuestionNote from '@/components/QuestionNote';
 import ExamReview, { type ReviewItem } from './ExamReview';
@@ -87,7 +94,9 @@ export default function DashboardApp({
   userId: string;
   initialExamDate: string | null;
 }) {
-  const [screen, setScreen] = useState<Screen>('home');
+  const [screen, setScreenRaw] = useState<Screen>('home');
+  // Cambio de pantalla con fundido suave (View Transitions, si el navegador lo soporta).
+  const setScreen = (next: Screen) => withTransition(() => setScreenRaw(next));
   const [meta] = useState<BankMeta>(initialMeta);
   const [history, setHistory] = useState<ExamAttempt[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(true);
@@ -179,6 +188,85 @@ export default function DashboardApp({
   }
   const [commandOpen, setCommandOpen] = useState(false);
   const [confettiTrigger, setConfettiTrigger] = useState(0);
+
+  // ---- Avisos, logros y celebraciones ----
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const toastId = useRef(0);
+  const pushToast = (t: Omit<ToastItem, 'id'>) => setToasts(list => [...list.slice(-2), { ...t, id: ++toastId.current }]);
+  const dismissToast = useRef((id: number) => setToasts(list => list.filter(t => t.id !== id))).current;
+
+  const [accent, setAccent] = useState<AccentId>('violeta');
+  function changeAccent(id: AccentId) {
+    withTransition(() => { setAccent(id); applyAccent(id); });
+    saveAccent(id);
+  }
+  const [hour, setHour] = useState<number | null>(null);
+  useEffect(() => { setHour(new Date().getHours()); setAccent(loadAccent()); applyAccent(loadAccent()); }, []);
+
+  // Meta diaria cumplida: se celebra solo en el momento en que se cruza (no al abrir la app ya cumplida).
+  const todayQuestions = useMemo(
+    () => (activity ? (questionsPerDay(activity).get(dayKey(new Date())) ?? 0) : null),
+    [activity],
+  );
+  const prevGoalState = useRef<{ today: number | null; goal: number }>({ today: null, goal: dailyGoal });
+  useEffect(() => {
+    const prev = prevGoalState.current;
+    if (todayQuestions !== null && prev.today !== null && prev.goal === dailyGoal && prev.today < dailyGoal && todayQuestions >= dailyGoal) {
+      setConfettiTrigger(c => c + 1);
+      pushToast({ title: '¡Meta diaria cumplida!', body: `${todayQuestions} preguntas hoy. Buen trabajo.`, icon: <Check className="size-5" strokeWidth={3} aria-hidden="true" /> });
+    }
+    prevGoalState.current = { today: todayQuestions, goal: dailyGoal };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [todayQuestions, dailyGoal]);
+
+  // Racha: aviso cuando sube y confeti en los hitos (7, 14, 30 días…).
+  const prevStreak = useRef<number | null>(null);
+  useEffect(() => {
+    if (!streak) return;
+    const prev = prevStreak.current;
+    if (prev !== null && streak.current > prev) {
+      const milestone = [7, 14, 30, 60, 100].includes(streak.current);
+      if (milestone) setConfettiTrigger(c => c + 1);
+      pushToast({
+        title: `Racha de ${streak.current} ${streak.current === 1 ? 'día' : 'días'}`,
+        body: milestone ? '¡Un hito! Sigue así.' : 'Mañana, otro examen y sigues sumando.',
+        icon: <Flame className="size-5" aria-hidden="true" />,
+      });
+    }
+    prevStreak.current = streak.current;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [streak?.current]);
+
+  // Logros: se calculan con lo ya cargado y se avisa de los nuevos (la primera vez solo se guarda la base).
+  const achievements = useMemo(
+    () => (studyStats && streak ? computeAchievements({
+      history,
+      totalAnswered: studyStats.totalAnswered,
+      currentStreak: streak.current,
+      longestStreak: streak.longest,
+      topics: studyStats.topicRows,
+    }) : null),
+    [history, studyStats, streak],
+  );
+  useEffect(() => {
+    if (!achievements || loadingHistory) return;
+    const KEY = 'academia_achievements_seen';
+    let seen: string[] | null = null;
+    try { const raw = localStorage.getItem(KEY); seen = raw ? JSON.parse(raw) : null; } catch { /* noop */ }
+    const unlocked = achievements.filter(a => a.unlocked);
+    if (seen) {
+      const fresh = unlocked.filter(a => !seen!.includes(a.id));
+      if (fresh.length > 0) {
+        setConfettiTrigger(c => c + 1);
+        fresh.slice(0, 2).forEach(a => {
+          const Icon = ACHIEVEMENT_ICONS[a.icon];
+          pushToast({ title: `Logro: ${a.title}`, body: a.desc, icon: <Icon className="size-5" aria-hidden={true} /> });
+        });
+      }
+    }
+    try { localStorage.setItem(KEY, JSON.stringify(unlocked.map(a => a.id))); } catch { /* noop */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [achievements, loadingHistory]);
 
   const [examDate, setExamDate] = useState<string | null>(initialExamDate);
   const [editingExamDate, setEditingExamDate] = useState(false);
@@ -311,12 +399,12 @@ export default function DashboardApp({
   }, [sourceFilter, topicFilter]);
 
   function toggleDarkMode() {
-    setDarkMode(prev => {
-      const next = !prev;
+    const next = !darkMode;
+    withTransition(() => {
+      setDarkMode(next);
       document.body.classList.toggle('dark-mode', next);
-      try { localStorage.setItem(DARK_MODE_KEY, next ? '1' : '0'); } catch { /* noop */ }
-      return next;
     });
+    try { localStorage.setItem(DARK_MODE_KEY, next ? '1' : '0'); } catch { /* noop */ }
   }
 
   async function saveExamDate() {
@@ -1249,6 +1337,7 @@ export default function DashboardApp({
     return (
       <div className={container}>
         <Confetti trigger={confettiTrigger} />
+        <Toaster toasts={toasts} onDismiss={dismissToast} />
         {modalNode}
         <Card className="anim-pop mb-4 text-center">
           <CardContent>
@@ -1385,6 +1474,8 @@ export default function DashboardApp({
         streak={streak}
         darkMode={darkMode}
         onToggleDark={toggleDarkMode}
+        accent={accent}
+        onAccentChange={changeAccent}
         remindersEnabled={remindersEnabled}
         remindersBusy={remindersBusy}
         onToggleReminders={toggleReminders}
@@ -1394,6 +1485,7 @@ export default function DashboardApp({
       <div className={homeContainer}>
       {modalNode}
       <Confetti trigger={confettiTrigger} />
+      <Toaster toasts={toasts} onDismiss={dismissToast} />
       <CommandPalette
         open={commandOpen}
         onOpenChange={setCommandOpen}
@@ -1460,13 +1552,19 @@ export default function DashboardApp({
                 <p className="mb-3 inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-[11.5px] font-bold uppercase tracking-[1.2px] backdrop-blur">
                   <Sparkles className="size-3.5" aria-hidden="true" /> Para hoy
                 </p>
+                {hour !== null && (
+                  <p className="anim-fade mb-1.5 text-[14px] font-semibold text-white/85">
+                    {hour < 6 ? 'Buenas noches' : hour < 13 ? 'Buenos días' : hour < 21 ? 'Buenas tardes' : 'Buenas noches'}
+                    {streak && streak.current >= 2 ? ` · ${streak.current} días seguidos 🔥` : ''}
+                  </p>
+                )}
                 <h1 className="text-balance text-[27px] font-extrabold leading-[1.12] md:text-[36px]">{sug.title}</h1>
                 <p className="mt-2.5 text-[14.5px] leading-relaxed text-white/80">{sug.subtitle}</p>
                 <button
                   type="button"
                   onClick={sug.onRun}
                   disabled={starting}
-                  className="hero-cta group mt-6 inline-flex h-12 items-center gap-2 rounded-full bg-white px-7 text-[15px] font-extrabold text-[#3B22A8] shadow-[0_10px_30px_-8px_rgba(0,0,0,0.45)] outline-none transition-all hover:-translate-y-0.5 hover:shadow-[0_16px_36px_-8px_rgba(0,0,0,0.5)] focus-visible:ring-[3px] focus-visible:ring-white/70 active:scale-[0.97] disabled:opacity-60"
+                  className="hero-cta group mt-6 inline-flex h-12 items-center gap-2 rounded-full bg-white px-7 text-[15px] font-extrabold text-[color:var(--cta-ink)] shadow-[0_10px_30px_-8px_rgba(0,0,0,0.45)] outline-none transition-all hover:-translate-y-0.5 hover:shadow-[0_16px_36px_-8px_rgba(0,0,0,0.5)] focus-visible:ring-[3px] focus-visible:ring-white/70 active:scale-[0.97] disabled:opacity-60"
                 >
                   {starting ? 'Un momento…' : sug.cta}
                   <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" aria-hidden="true" />
@@ -1474,7 +1572,7 @@ export default function DashboardApp({
               </div>
               {(todayCount !== null || cyclePct !== null) && (
                 <div className="flex flex-none items-center gap-4 md:flex-col md:gap-2">
-                  <div className="relative size-[116px] md:size-[140px]">
+                  <div className={cn('relative size-[116px] md:size-[140px]', goalDone && 'anim-goal')}>
                     <svg viewBox="0 0 120 120" className="size-full -rotate-90" role="img" aria-label={todayCount !== null ? `Hoy ${todayCount} de ${dailyGoal} preguntas` : `Ciclo completado al ${cyclePct}%`}>
                       <circle cx="60" cy="60" r="52" fill="none" stroke="rgba(255,255,255,0.22)" strokeWidth="9" />
                       <circle
@@ -1528,11 +1626,20 @@ export default function DashboardApp({
         );
       })()}
 
+      {/* Dato del día */}
+      <aside className="anim-fade-up mb-4 flex items-start gap-3 rounded-2xl border border-border bg-card/80 p-4 backdrop-blur" style={{ animationDelay: '70ms' }}>
+        <span className="flex size-9 flex-none items-center justify-center rounded-xl bg-warning/20 text-[#9a5b00] dark:text-warning"><Lightbulb className="size-[18px]" aria-hidden="true" /></span>
+        <div className="min-w-0">
+          <p className="text-[11px] font-bold uppercase tracking-[1.2px] text-muted-foreground">Dato del día</p>
+          <p className="mt-0.5 text-[13.5px] leading-relaxed">{factOfTheDay()}</p>
+        </div>
+      </aside>
+
       {/* Bento: banco, ciclo y convocatoria */}
       <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-3 md:gap-4">
         <Card className="tile anim-fade-up gap-4 py-5" style={{ animationDelay: '90ms' }}>
           <CardContent className="flex h-full flex-col gap-3">
-            <span className="tile-icon bg-gradient-to-br from-[#7C5CFF] to-[#5B3FE0]"><IconBook /></span>
+            <span className="tile-icon bg-gradient-to-br from-[var(--btn-a)] to-[var(--btn-b)]"><IconBook /></span>
             <div>
               <b className="block font-mono text-[30px] font-extrabold leading-none tracking-tight tabular-nums md:text-[34px]"><AnimatedNumber value={meta.total} /></b>
               <span className="mt-1 block text-[13px] font-semibold text-muted-foreground">preguntas en el banco</span>
@@ -1559,6 +1666,12 @@ export default function DashboardApp({
         <Card className="tile anim-fade-up gap-4 py-5" style={{ animationDelay: '140ms' }}>
           <CardContent className="flex h-full flex-col gap-3">
             <span className="tile-icon bg-gradient-to-br from-[#22C58B] to-[#12794F]"><Zap className="size-5" aria-hidden="true" /></span>
+            {globalCycle && globalCycle.total > 0 && (
+              <PetriProgress
+                pct={Math.round(((globalCycle.total - globalCycle.unseen) / globalCycle.total) * 100)}
+                className="absolute right-3 top-3 size-[72px] md:size-20"
+              />
+            )}
             <div>
               <b className="block font-mono text-[34px] font-extrabold leading-none tracking-tight tabular-nums">
                 {globalCycle ? <AnimatedNumber value={globalCycle.unseen} /> : <span className="skeleton inline-block h-[34px] w-20 align-top" aria-label="Cargando" />}
@@ -1862,6 +1975,7 @@ export default function DashboardApp({
                     </div>
                     {activity && <WeeklySummary rows={activity} />}
                     {activity && <ActivityMap rows={activity} goal={dailyGoal} />}
+                    {achievements && <Achievements items={achievements} />}
                     <p className="mb-5 text-[13.5px] leading-relaxed text-muted-foreground">
                       {passCount} de {totalExams} exámenes por encima de la nota de corte · {studyStats.totalAnswered} preguntas respondidas en total.
                       {streak && streak.longest > streak.current && streak.longest > 2 && (

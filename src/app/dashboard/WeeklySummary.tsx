@@ -5,6 +5,7 @@ import { ArrowDownRight, ArrowUpRight, Minus } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { ActivityRow } from './actions';
 import { dayKey } from './ActivityMap';
+import { AnimValue } from './dashboard-parts';
 
 type Metrics = { exams: number; questions: number; accuracy: number | null; activeDays: number; avgScore: number | null };
 
@@ -54,9 +55,9 @@ export default function WeeklySummary({ rows }: { rows: ActivityRow[] }) {
     return { cur: metricsFor(curRows), prev: metricsFor(prevRows) };
   }, [rows]);
 
-  const tiles: { label: string; value: string; node: React.ReactNode }[] = [
-    { label: 'preguntas', value: cur.questions.toLocaleString('es-ES'), node: <Delta now={cur.questions} before={prev.questions} /> },
-    { label: 'días activos', value: `${cur.activeDays}/7`, node: <Delta now={cur.activeDays} before={prev.activeDays} /> },
+  const tiles: { label: string; value: React.ReactNode; node: React.ReactNode }[] = [
+    { label: 'preguntas', value: cur.questions, node: <Delta now={cur.questions} before={prev.questions} /> },
+    { label: 'días activos', value: <><AnimValue value={cur.activeDays} />/7</>, node: <Delta now={cur.activeDays} before={prev.activeDays} /> },
     { label: '% de acierto', value: cur.accuracy === null ? '–' : `${cur.accuracy}%`, node: <Delta now={cur.accuracy} before={prev.accuracy} unit=" pts" /> },
     { label: 'nota media', value: cur.avgScore === null ? '–' : `${cur.avgScore}%`, node: <Delta now={cur.avgScore} before={prev.avgScore} unit=" pts" /> },
   ];
@@ -77,7 +78,7 @@ export default function WeeklySummary({ rows }: { rows: ActivityRow[] }) {
         <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
           {tiles.map((t, i) => (
             <div key={t.label} className="anim-fade-up rounded-2xl border border-border bg-gradient-to-br from-secondary/[0.07] to-transparent p-3.5" style={{ animationDelay: `${i * 60}ms` }}>
-              <b className="block font-mono text-[24px] font-bold leading-none tracking-tight tabular-nums">{t.value}</b>
+              <b className="block font-mono text-[24px] font-bold leading-none tracking-tight tabular-nums"><AnimValue value={t.value} /></b>
               <span className="mt-1 block font-mono text-[10.5px] uppercase tracking-[1px] text-muted-foreground">{t.label}</span>
               <div className="mt-1.5">{t.node}</div>
             </div>

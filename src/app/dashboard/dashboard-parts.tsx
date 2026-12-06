@@ -2,6 +2,7 @@
 
 // Piezas de presentación pequeñas y sin estado de la pantalla principal (DashboardApp.tsx).
 // Separadas para que DashboardApp.tsx se quede solo con el estado y el flujo del examen.
+import { useRef, useState } from 'react';
 import type { Question, ExamAttempt } from '@/lib/exam-types';
 import AnimatedNumber from '@/components/AnimatedNumber';
 import { cn } from '@/lib/utils';
@@ -25,11 +26,21 @@ export function examComposition(questions: Question[]) {
   return [...counts.entries()].sort((a, b) => b[1] - a[1]);
 }
 
+/** Anima números sueltos («12») y porcentajes («25%»); cualquier otro contenido se muestra tal cual. */
+export function AnimValue({ value }: { value: React.ReactNode }) {
+  if (typeof value === 'number') return <AnimatedNumber value={value} />;
+  if (typeof value === 'string') {
+    const m = /^(-?\d+)(%?)$/.exec(value);
+    if (m) return <><AnimatedNumber value={Number(m[1])} />{m[2]}</>;
+  }
+  return <>{value}</>;
+}
+
 export function StatBlock({ value, label }: { value: React.ReactNode; label: string }) {
   return (
     <div className="font-mono">
       <b className="block text-[23px] font-bold leading-none tracking-tight tabular-nums">
-        {value === null ? <span className="skeleton inline-block h-[23px] w-14 align-top" aria-label="Cargando" /> : typeof value === 'number' ? <AnimatedNumber value={value} /> : value}
+        {value === null ? <span className="skeleton inline-block h-[23px] w-14 align-top" aria-label="Cargando" /> : <AnimValue value={value} />}
       </b>
       <span className="text-[10.5px] uppercase tracking-[1px] text-muted-foreground">{label}</span>
     </div>
@@ -49,6 +60,8 @@ export function CompositionTags({ composition, className }: { composition: [stri
 }
 
 export function TrendChart({ history }: { history: ExamAttempt[] }) {
+  const [hover, setHover] = useState<number | null>(null);
+  const svgRef = useRef<SVGSVGElement>(null);
   const chrono = history.slice().reverse();
   const n = chrono.length;
   if (n < 2) return null;
@@ -69,6 +82,23 @@ export function TrendChart({ history }: { history: ExamAttempt[] }) {
 
   const scoreLine = chrono.map((e, i) => `${x(i).toFixed(1)},${y(e.score).toFixed(1)}`).join(' ');
   const avgLine = movingAvg.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
+
+  const areaPath = `M ${x(0).toFixed(1)},${y(0).toFixed(1)} L ${avgLine.split(' ').join(' L ')} L ${x(n - 1).toFixed(1)},${y(0).toFixed(1)} Z`;
+
+  // Índice del examen más cercano al puntero/dedo (el SVG se escala, así que se convierte a su espacio).
+  function indexAt(clientX: number) {
+    const rect = svgRef.current?.getBoundingClientRect();
+    if (!rect || rect.width === 0) return null;
+    const vx = ((clientX - rect.left) / rect.width) * W;
+    return Math.max(0, Math.min(n - 1, Math.round(((vx - padL) / plotW) * (n - 1))));
+  }
+  function onKeyDown(e: React.KeyboardEvent) {
+    if (e.key === 'ArrowLeft') { e.preventDefault(); setHover(h => Math.max(0, (h ?? n) - 1)); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); setHover(h => Math.min(n - 1, (h ?? -1) + 1)); }
+    else if (e.key === 'Escape') setHover(null);
+  }
+  const sel = hover !== null ? chrono[hover] : null;
+  const selMoving = hover !== null ? Math.round(movingAvg[hover]) : 0;
 
   const firstDate = new Date(chrono[0].created_at).toLocaleDateString('es-ES', { day: '2-digit', month: '2-digit' });
   const lastDate = new Date(chrono[n - 1].created_at).toLocaleDateString('es-ES', { day: '2-digit', month: '2-digit' });
@@ -107,22 +137,65 @@ export function TrendChart({ history }: { history: ExamAttempt[] }) {
         <span className="text-foreground">{insight}</span>
       </div>
       <p className="mb-1.5 text-[13.5px] text-muted-foreground"><strong>Evolución de resultados:</strong></p>
-      <svg className="trend-svg" viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Evolución de resultados de los exámenes">
-        {[0, 25, 50, 75, 100].map(v => (
-          <g key={v}>
-            <line className="trend-grid" x1={padL} y1={y(v)} x2={W - padR} y2={y(v)} />
-            <text className="trend-axis" x={padL - 6} y={y(v) + 3} textAnchor="end">{v}</text>
-          </g>
-        ))}
-        <line className="trend-pass-line" x1={padL} y1={y(avgPassMark)} x2={W - padR} y2={y(avgPassMark)} />
-        <polyline className="trend-line" points={scoreLine} />
-        <polyline className="trend-avg-line" points={avgLine} />
-        {chrono.map((e, i) => (
-          <circle key={e.id} className={`trend-dot ${e.score >= e.pass_mark ? 'ok' : 'ko'}`} cx={x(i)} cy={y(e.score)} r={4} />
-        ))}
-        <text className="trend-axis" x={padL} y={H - 8} textAnchor="start">{firstDate}</text>
-        <text className="trend-axis" x={W - padR} y={H - 8} textAnchor="end">{lastDate}</text>
-      </svg>
+      <div className="relative">
+        <svg
+          ref={svgRef}
+          className="trend-svg trend-hit outline-none focus-visible:ring-[3px] focus-visible:ring-ring/40 rounded-lg"
+          viewBox={`0 0 ${W} ${H}`}
+          role="img"
+          aria-label="Evolución de resultados de los exámenes. Usa las flechas para recorrerlos."
+          tabIndex={0}
+          onKeyDown={onKeyDown}
+          onBlur={() => setHover(null)}
+          onPointerMove={e => setHover(indexAt(e.clientX))}
+          onPointerDown={e => setHover(indexAt(e.clientX))}
+          onPointerLeave={e => { if (e.pointerType === 'mouse') setHover(null); }}
+        >
+          <defs>
+            <linearGradient id="trend-area" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="var(--violet)" stopOpacity="0.28" />
+              <stop offset="100%" stopColor="var(--violet)" stopOpacity="0" />
+            </linearGradient>
+          </defs>
+          {[0, 25, 50, 75, 100].map(v => (
+            <g key={v}>
+              <line className="trend-grid" x1={padL} y1={y(v)} x2={W - padR} y2={y(v)} />
+              <text className="trend-axis" x={padL - 6} y={y(v) + 3} textAnchor="end">{v}</text>
+            </g>
+          ))}
+          <path className="anim-area" d={areaPath} fill="url(#trend-area)" stroke="none" />
+          <line className="trend-pass-line" x1={padL} y1={y(avgPassMark)} x2={W - padR} y2={y(avgPassMark)} />
+          <polyline className="trend-line anim-draw" pathLength={1} points={scoreLine} />
+          <polyline className="trend-avg-line anim-draw" pathLength={1} points={avgLine} />
+          {hover !== null && (
+            <line x1={x(hover)} y1={padT} x2={x(hover)} y2={padT + plotH} stroke="var(--violet)" strokeWidth="1" strokeDasharray="3 3" opacity="0.6" />
+          )}
+          {chrono.map((e, i) => (
+            <circle
+              key={e.id}
+              className={`trend-dot anim-fade ${e.score >= e.pass_mark ? 'ok' : 'ko'}`}
+              style={{ animationDelay: `${600 + Math.min(i, 40) * 15}ms` }}
+              cx={x(i)} cy={y(e.score)} r={hover === i ? 6.5 : 4}
+            />
+          ))}
+          <text className="trend-axis" x={padL} y={H - 8} textAnchor="start">{firstDate}</text>
+          <text className="trend-axis" x={W - padR} y={H - 8} textAnchor="end">{lastDate}</text>
+        </svg>
+        {sel && hover !== null && (
+          <div
+            role="status"
+            className="pointer-events-none absolute top-1 z-10 w-[168px] -translate-x-1/2 rounded-xl border border-border bg-popover p-2.5 text-[12px] leading-snug shadow-paper-hover"
+            style={{ left: `clamp(88px, ${(x(hover) / W) * 100}%, calc(100% - 88px))` }}
+          >
+            <p className="font-mono text-[11px] text-muted-foreground">{new Date(sel.created_at).toLocaleDateString('es-ES', { day: '2-digit', month: 'short', year: 'numeric' })}</p>
+            <p className="mt-0.5 text-[15px] font-extrabold">
+              {sel.score}% <span className={sel.score >= sel.pass_mark ? 'text-success' : 'text-destructive'}>{sel.score >= sel.pass_mark ? '✓ aprobado' : '✕ por debajo'}</span>
+            </p>
+            <p className="text-muted-foreground">{sel.correct}/{sel.total} aciertos · corte {sel.pass_mark}%</p>
+            <p className="text-muted-foreground">Media móvil {selMoving}%</p>
+          </div>
+        )}
+      </div>
       <div className="trend-legend">
         <span><i className="trend-swatch line" />Nota por examen</span>
         <span><i className="trend-swatch avg" />Media móvil (últimos 5)</span>

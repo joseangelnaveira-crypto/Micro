@@ -7,9 +7,11 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { IconPetri } from '@/components/Icons';
 import { cn } from '@/lib/utils';
+import AccentPicker, { AccentSwatches } from '@/components/AccentPicker';
+import type { AccentId } from '@/lib/accent';
 import {
   Search, Flame, Bell, BellOff, Moon, Sun, LogOut, Download, Share, Shield,
-  LayoutDashboard, BarChart3, History as HistoryIcon,
+  LayoutDashboard, BarChart3, Palette, History as HistoryIcon,
 } from 'lucide-react';
 import type { StreakInfo } from '@/app/dashboard/actions';
 
@@ -20,6 +22,8 @@ type Props = {
   streak: StreakInfo | null;
   darkMode: boolean;
   onToggleDark: () => void;
+  accent: AccentId;
+  onAccentChange: (id: AccentId) => void;
   remindersEnabled: boolean;
   remindersBusy: boolean;
   onToggleReminders: () => void;
@@ -34,7 +38,7 @@ const NAV: { target: HeaderTarget; label: string; icon: React.ReactNode }[] = [
 ];
 
 export default function DashboardHeader({
-  isAdmin, streak, darkMode, onToggleDark, remindersEnabled, remindersBusy,
+  isAdmin, streak, darkMode, onToggleDark, accent, onAccentChange, remindersEnabled, remindersBusy,
   onToggleReminders, onOpenSearch, onNavigate,
 }: Props) {
   const [open, setOpen] = useState(false);
@@ -171,6 +175,7 @@ export default function DashboardHeader({
               >
                 {remindersEnabled ? <Bell className="size-4" /> : <BellOff className="size-4" />}
               </Button>
+              <AccentPicker accent={accent} onChange={onAccentChange} />
               <Button type="button" variant="outline" size="icon" onClick={onToggleDark} title={darkMode ? 'Modo claro' : 'Modo oscuro'} aria-label="Cambiar tema">
                 {darkMode ? <Sun className="size-4" /> : <Moon className="size-4" />}
               </Button>
@@ -231,6 +236,11 @@ export default function DashboardHeader({
                 <span className="flex-1">Tema</span>
                 <span className="text-[12.5px] font-medium text-muted-foreground">{darkMode ? 'Oscuro' : 'Claro'}</span>
               </button>
+              <div className={cn(menuRow, 'cursor-default')}>
+                <span className={menuIcon}><Palette className="size-[18px]" /></span>
+                <span className="flex-1">Color de la app</span>
+                <AccentSwatches accent={accent} onChange={onAccentChange} className="gap-1.5 [&>button]:size-7" />
+              </div>
               {isAdmin && (
                 <a href="/admin" className={menuRow}>
                   <span className={menuIcon}><Shield className="size-[18px]" /></span>

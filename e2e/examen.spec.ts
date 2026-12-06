@@ -102,3 +102,34 @@ test('sesión de refuerzo arranca un examen', async ({ page }) => {
   await expect(page.getByText(/PREGUNTA 1 \/ \d+/)).toBeVisible({ timeout: 60_000 });
   expect(errors, `Errores de página: ${errors.join(' | ')}`).toEqual([]);
 });
+
+test('color de acento y tema oscuro se aplican y se recuerdan', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  await page.goto('/login');
+  await page.waitForLoadState('networkidle');
+  await page.getByLabel('Email').fill(email!);
+  await page.getByLabel('Contraseña', { exact: true }).fill(password!);
+  await page.getByRole('button', { name: 'Entrar' }).click();
+  await expect(page.getByText('Generar examen').first()).toBeVisible({ timeout: 60_000 });
+
+  await page.waitForLoadState('networkidle'); // hidratación completa antes de pulsar
+  await page.getByRole('button', { name: 'Color de la aplicación' }).click();
+  await page.getByRole('radio', { name: 'Verde' }).click();
+  await expect(page.locator('body')).toHaveAttribute('data-accent', 'verde');
+
+  await page.getByRole('button', { name: 'Cambiar tema' }).click();
+  await expect(page.locator('body')).toHaveClass(/dark-mode/);
+
+  await page.reload();
+  await expect(page.locator('body')).toHaveAttribute('data-accent', 'verde', { timeout: 30_000 });
+  await expect(page.getByText('Dato del día')).toBeVisible({ timeout: 30_000 });
+
+  // dejar el estado como estaba
+  await page.getByRole('button', { name: 'Color de la aplicación' }).click();
+  await page.getByRole('radio', { name: 'Violeta' }).click();
+  await page.getByRole('button', { name: 'Cambiar tema' }).click();
+  expect(errors, `Errores de página: ${errors.join(' | ')}`).toEqual([]);
+});

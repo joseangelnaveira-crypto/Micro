@@ -17,6 +17,12 @@
   --contam: #C13A2C;
   --amber: #F4A340;
   --violet: #6A43F0;
+  /* Acento: degradados de portada/botón y color de la aurora (los cambia body[data-accent]) */
+  --hero-a: #5636EC; --hero-b: #7A4DFF; --hero-c: #B44DE8;
+  --btn-a: #7A55FF; --btn-b: #5636EC;
+  --btn-shadow: 86, 54, 236;
+  --aurora-rgb: 124, 92, 255;
+  --cta-ink: #3B22A8;
 
   /* ---- Variables de shadcn/ui, mapeadas a nuestra propia paleta de arriba ---- */
   --radius: 1.4rem;
@@ -154,6 +160,35 @@ body.dark-mode{
   background: var(--agar);
 }
 
+/* ---- Color de acento elegible (body[data-accent]); el violeta es el de :root ---- */
+body[data-accent="azul"]{
+  --violet: #1F6FEB; --secondary: #1F6FEB; --ring: #1F6FEB; --accent: #E7F0FF; --accent-foreground: #1F6FEB;
+  --hero-a: #1648C9; --hero-b: #2F7BFF; --hero-c: #35B8E8;
+  --btn-a: #3B8BFF; --btn-b: #1857C8; --btn-shadow: 24, 87, 200; --aurora-rgb: 47, 123, 255; --cta-ink: #123A9E;
+}
+body[data-accent="verde"]{
+  --violet: #0B7F57; --secondary: #0B7F57; --ring: #0B7F57; --accent: #E3F7EE; --accent-foreground: #0B7F57;
+  --hero-a: #0A5F42; --hero-b: #12936A; --hero-c: #34C29E;
+  --btn-a: #1FB97F; --btn-b: #0B7F57; --btn-shadow: 11, 127, 87; --aurora-rgb: 34, 197, 139; --cta-ink: #07583D;
+}
+body[data-accent="rosa"]{
+  --violet: #D6336C; --secondary: #D6336C; --ring: #D6336C; --accent: #FFE9F1; --accent-foreground: #D6336C;
+  --hero-a: #B5164F; --hero-b: #E23D7C; --hero-c: #FF8A5C;
+  --btn-a: #EE5C92; --btn-b: #C21E5B; --btn-shadow: 194, 30, 91; --aurora-rgb: 255, 92, 150; --cta-ink: #8F123D;
+}
+body[data-accent="azul"].dark-mode{
+  --violet: #8DB8FF; --secondary: #8DB8FF; --ring: #8DB8FF; --accent: rgba(141,184,255,0.14); --accent-foreground: #8DB8FF;
+  --btn-dark-a: #BBD5FF; --btn-dark-b: #7AA6FF;
+}
+body[data-accent="verde"].dark-mode{
+  --violet: #5BE0A5; --secondary: #5BE0A5; --ring: #5BE0A5; --accent: rgba(91,224,165,0.14); --accent-foreground: #5BE0A5;
+  --btn-dark-a: #A6F0CF; --btn-dark-b: #4FD79B;
+}
+body[data-accent="rosa"].dark-mode{
+  --violet: #FF9EC0; --secondary: #FF9EC0; --ring: #FF9EC0; --accent: rgba(255,158,192,0.14); --accent-foreground: #FF9EC0;
+  --btn-dark-a: #FFC4DA; --btn-dark-b: #FF8AB0;
+}
+
 /* ---- Aurora de fondo: tres manchas de color que derivan despacio ---- */
 body::before{
   content: "";
@@ -162,7 +197,7 @@ body::before{
   z-index: -1;
   pointer-events: none;
   background:
-    radial-gradient(35% 30% at 18% 12%, rgba(124, 92, 255, 0.20), transparent 70%),
+    radial-gradient(35% 30% at 18% 12%, rgba(var(--aurora-rgb), 0.20), transparent 70%),
     radial-gradient(30% 28% at 85% 18%, rgba(255, 122, 217, 0.14), transparent 70%),
     radial-gradient(34% 30% at 75% 88%, rgba(61, 214, 255, 0.14), transparent 70%),
     radial-gradient(28% 26% at 8% 82%, rgba(34, 197, 139, 0.10), transparent 70%);
@@ -170,7 +205,7 @@ body::before{
 }
 body.dark-mode::before{
   background:
-    radial-gradient(35% 30% at 18% 12%, rgba(124, 92, 255, 0.22), transparent 70%),
+    radial-gradient(35% 30% at 18% 12%, rgba(var(--aurora-rgb), 0.22), transparent 70%),
     radial-gradient(30% 28% at 85% 18%, rgba(255, 122, 217, 0.10), transparent 70%),
     radial-gradient(34% 30% at 75% 88%, rgba(61, 214, 255, 0.08), transparent 70%);
 }
@@ -184,14 +219,14 @@ body.dark-mode::before{
 
 /* ---- Portada (hero) y fichas ---- */
 .hero-card{
-  background: linear-gradient(135deg, #5636EC 0%, #7A4DFF 48%, #B44DE8 100%);
-  box-shadow: 0 30px 70px -26px rgba(90, 60, 240, 0.7), inset 0 1px 0 rgba(255,255,255,0.25);
+  background: linear-gradient(135deg, var(--hero-a) 0%, var(--hero-b) 48%, var(--hero-c) 100%);
+  box-shadow: 0 30px 70px -26px rgba(var(--btn-shadow), 0.7), inset 0 1px 0 rgba(255,255,255,0.25);
 }
 .hero-orb{ position: absolute; border-radius: 50%; filter: blur(46px); opacity: 0.5; pointer-events: none; }
 .tile{ position: relative; overflow: hidden; transition: transform 220ms ease, box-shadow 220ms ease; }
 .tile::after{
   content: ""; position: absolute; inset: 0; pointer-events: none; border-radius: inherit;
-  background: linear-gradient(160deg, rgba(124, 92, 255, 0.07), transparent 45%);
+  background: linear-gradient(160deg, rgba(var(--aurora-rgb), 0.07), transparent 45%);
 }
 @media (hover: hover){ .tile:hover{ transform: translateY(-3px); box-shadow: var(--shadow-paper-hover); } }
 .tile-icon{
@@ -201,16 +236,16 @@ body.dark-mode::before{
 
 /* ---- Botón principal: degradado con brillo ---- */
 .btn-gradient{
-  background: linear-gradient(135deg, #7A55FF 0%, #5636EC 100%);
+  background: linear-gradient(135deg, var(--btn-a) 0%, var(--btn-b) 100%);
   color: #fff;
   border-color: transparent;
-  box-shadow: 0 10px 24px -10px rgba(86, 54, 236, 0.75), inset 0 1px 0 rgba(255,255,255,0.28);
+  box-shadow: 0 10px 24px -10px rgba(var(--btn-shadow), 0.75), inset 0 1px 0 rgba(255,255,255,0.28);
   transition: transform 180ms ease, box-shadow 180ms ease, filter 180ms ease;
 }
 @media (hover: hover){
-  .btn-gradient:hover:not(:disabled){ transform: translateY(-1px); filter: brightness(1.08); box-shadow: 0 16px 30px -10px rgba(86, 54, 236, 0.85), inset 0 1px 0 rgba(255,255,255,0.3); }
+  .btn-gradient:hover:not(:disabled){ transform: translateY(-1px); filter: brightness(1.08); box-shadow: 0 16px 30px -10px rgba(var(--btn-shadow), 0.85), inset 0 1px 0 rgba(255,255,255,0.3); }
 }
-.dark-mode .btn-gradient{ background: linear-gradient(135deg, #C9BBFF 0%, #9B82FF 100%); color: #14161F; }
+.dark-mode .btn-gradient{ background: linear-gradient(135deg, var(--btn-dark-a, #C9BBFF) 0%, var(--btn-dark-b, #9B82FF) 100%); color: #14161F; }
 
 /* ---- Gráfica de evolución ---- */
 .trend-svg{ width: 100%; height: auto; display:block; margin-bottom: 8px; }
@@ -240,8 +275,8 @@ body.dark-mode::before{
 
 /* ---- Celebración (confeti suave) ---- */
 @keyframes confetti-fall {
-  0%   { transform: translateY(-10vh) rotate(0deg); opacity: 1; }
-  100% { transform: translateY(110vh) rotate(540deg); opacity: 0; }
+  0%   { transform: translate(0, -10vh) rotate(0deg); opacity: 1; }
+  100% { transform: translate(var(--drift, 0px), 110vh) rotate(540deg); opacity: 0; }
 }
 .confetti-piece{
   position: fixed;
@@ -351,8 +386,41 @@ body.dark-mode::before{
   animation: shimmer 1.4s linear infinite;
 }
 
+/* Aviso flotante (logros, meta cumplida) */
+@keyframes toast-in {
+  from { opacity: 0; transform: translateY(-14px) scale(0.96); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+.anim-toast { animation: toast-in 380ms cubic-bezier(0.34, 1.56, 0.64, 1) both; }
+
+/* Colonias de la placa de Petri: brotan una a una */
+@keyframes colony-grow { from { opacity: 0; transform: scale(0); } to { opacity: 0.9; transform: scale(1); } }
+.anim-colony { animation: colony-grow 520ms cubic-bezier(0.34, 1.56, 0.64, 1) both; }
+
+/* Gráfica: las líneas se dibujan (pathLength=1) y los puntos aparecen después */
+@keyframes line-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+.anim-draw { stroke-dasharray: 1; animation: line-draw 1300ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+@keyframes area-in { from { opacity: 0; } to { opacity: 1; } }
+.anim-area { animation: area-in 900ms ease-out 500ms both; }
+.trend-hit{ cursor: crosshair; touch-action: pan-y; }
+.trend-dot{ transition: r 120ms ease; }
+
+/* Pulsación: los botones se hunden un poco al tocarlos */
+[data-slot="button"]:active:not(:disabled), .hero-cta:active { transform: scale(0.97); }
+
+/* Meta cumplida: el anillo de la portada late */
+@keyframes goal-pulse {
+  0%, 100% { filter: drop-shadow(0 0 0 rgba(255, 224, 138, 0)); }
+  50%      { filter: drop-shadow(0 0 10px rgba(255, 224, 138, 0.9)); }
+}
+.anim-goal { animation: goal-pulse 2.4s ease-in-out infinite; }
+
+/* Fundido entre pantallas y al cambiar tema/color (View Transitions) */
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: 260ms; animation-timing-function: ease-out; }
+
 @media (prefers-reduced-motion: reduce){
   *{ transition: none !important; animation: none !important; }
   .confetti-piece{ display: none !important; }
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
   body::before{ animation: none !important; }
 }
