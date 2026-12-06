@@ -685,7 +685,7 @@ export async function startDueReview(numQuestions: number): Promise<Question[]> 
   return startReviewExam(due.map(r => r.question_id));
 }
 
-export type ActivityRow = { created_at: string; total: number };
+export type ActivityRow = { created_at: string; total: number; correct?: number; score?: number };
 
 /** Exámenes completados en los últimos `days` días (para el mapa de actividad y el objetivo diario). */
 export async function getActivity(days = 140): Promise<ActivityRow[]> {
@@ -695,7 +695,7 @@ export async function getActivity(days = 140): Promise<ActivityRow[]> {
   const since = new Date(Date.now() - (days + 1) * 24 * 60 * 60 * 1000).toISOString();
   const { data } = await supabase
     .from('exam_attempts')
-    .select('created_at, total')
+    .select('created_at, total, correct, score')
     .eq('user_id', user.id)
     .gte('created_at', since)
     .order('created_at', { ascending: false })

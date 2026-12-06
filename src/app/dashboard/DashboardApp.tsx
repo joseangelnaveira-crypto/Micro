@@ -28,6 +28,8 @@ import QuestionNote from '@/components/QuestionNote';
 import ExamReview, { type ReviewItem } from './ExamReview';
 import StudyInsights from './StudyInsights';
 import ActivityMap, { questionsPerDay, dayKey } from './ActivityMap';
+import WeeklySummary from './WeeklySummary';
+import { getNotesCount, startNotesReview } from './notes-actions';
 import { formatDuration, formatDate, examComposition, StatBlock, CompositionTags, TrendChart } from './dashboard-parts';
 
 import { hasPushSubscription } from './push-actions';
@@ -190,6 +192,7 @@ export default function DashboardApp({
   const [penalty, setPenalty] = useState(0);
   const penaltyRef = useRef<number>(0);
   const [dueCount, setDueCount] = useState(0);
+  const [notesCount, setNotesCount] = useState(0);
   // Modo examen real: sin corrección inmediata; puedes ir y volver entre preguntas y cambiar respuestas.
   // La corrección y las explicaciones llegan al terminar. El simulacro oficial lo usa siempre.
   const [realMode, setRealMode] = useState(false);
@@ -243,6 +246,7 @@ export default function DashboardApp({
   }
 
   useEffect(() => { if (isOnline) getDueCount().then(setDueCount).catch(() => {}); }, [isOnline, screen]);
+  useEffect(() => { if (isOnline && screen === 'home') getNotesCount().then(setNotesCount).catch(() => {}); }, [isOnline, screen]);
 
   useEffect(() => {
     const online = navigator.onLine;
@@ -340,6 +344,7 @@ export default function DashboardApp({
     return [
       { id: 'start-exam', label: 'Empezar examen nuevo', icon: <FlaskConical className="size-4" />, hint: '', onRun: () => handleStartExam() },
       { id: 'boost', label: 'Sesión de refuerzo (20 preguntas)', icon: <Zap className="size-4" />, onRun: () => handleBoost() },
+      { id: 'notes', label: 'Repasar mis notas', icon: <Zap className="size-4" />, onRun: () => handleNotesReview() },
       { id: 'smart', label: 'Repaso inteligente', icon: <Zap className="size-4" />, onRun: () => handleSmartReview() },
       { id: 'history', label: 'Ver historial de exámenes', icon: <HistoryIcon className="size-4" />, onRun: () => { const el = document.getElementById('section-history'); el?.scrollIntoView({ behavior: 'smooth' }); (el?.querySelector('details') as HTMLDetailsElement | null)?.setAttribute('open', ''); } },
       { id: 'stats', label: 'Ver estadísticas', icon: <BarChart3 className="size-4" />, onRun: () => { const el = document.getElementById('section-stats'); el?.scrollIntoView({ behavior: 'smooth' }); (el?.querySelector('details') as HTMLDetailsElement | null)?.setAttribute('open', ''); } },
@@ -531,6 +536,15 @@ export default function DashboardApp({
     const questions = await startBoostSession(20);
     setStarting(false);
     if (questions.length === 0) { showAlert('Todavía no hay nada que reforzar: haz algún examen y vuelve.'); return; }
+    handleStart(questions, false);
+  }
+
+  async function handleNotesReview() {
+    if (!isOnline) { showAlert('Repasar tus notas necesita conexión.'); return; }
+    setStarting(true);
+    const questions = await startNotesReview();
+    setStarting(false);
+    if (questions.length === 0) { showAlert('Todavía no has escrito ninguna nota. Puedes añadirlas al responder una pregunta.'); return; }
     handleStart(questions, false);
   }
 
@@ -1798,6 +1812,15 @@ export default function DashboardApp({
             >
               Repaso espaciado{dueCount > 0 ? ` (${dueCount})` : ''}
             </Button>
+            {notesCount > 0 && (
+              <Button
+                type="button" variant="outline" size="sm"
+                disabled={starting} onClick={handleNotesReview}
+                title="Solo las preguntas en las que escribiste una nota personal"
+              >
+                Mis notas ({notesCount})
+              </Button>
+            )}
           </div>
           <p className="mt-2.5 text-[12.5px] text-muted-foreground">
             {sourceFilter === 'Todas' ? 'Para el simulacro oficial elige antes un examen en «Fuente».' : 'El simulacro oficial usa la nota de corte, el tiempo y la penalización de arriba.'}
@@ -1837,6 +1860,7 @@ export default function DashboardApp({
                         />
                       )}
                     </div>
+                    {activity && <WeeklySummary rows={activity} />}
                     {activity && <ActivityMap rows={activity} goal={dailyGoal} />}
                     <p className="mb-5 text-[13.5px] leading-relaxed text-muted-foreground">
                       {passCount} de {totalExams} exámenes por encima de la nota de corte · {studyStats.totalAnswered} preguntas respondidas en total.
