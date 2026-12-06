@@ -20,7 +20,7 @@ import { Textarea } from '@/components/ui/textarea';
 import AppSelect from '@/components/ui/app-select';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { Badge } from '@/components/ui/badge';
-import { Sun, Moon, WifiOff, Trash2, Bell, BellOff, Check, X, Flag, Flame, FlaskConical, History as HistoryIcon, BarChart3, Zap, TriangleAlert, Sparkles, ArrowRight, CalendarDays } from 'lucide-react';
+import { Sun, Moon, WifiOff, Trash2, Bell, BellOff, Check, X, Flag, Flame, FlaskConical, History as HistoryIcon, BarChart3, Zap, TriangleAlert, Sparkles, ArrowRight, CalendarDays, ChevronRight } from 'lucide-react';
 import CommandPalette, { type PaletteAction } from '@/components/CommandPalette';
 import Confetti from '@/components/Confetti';
 import QuestionText from '@/components/QuestionText';
@@ -130,6 +130,7 @@ export default function DashboardApp({
   const [streak, setStreak] = useState<StreakInfo | null>(null);
   const touchRef = useRef<{ x: number; y: number } | null>(null);
   const explRef = useRef<HTMLDivElement | null>(null);
+  const [sourcesOpen, setSourcesOpen] = useState(false);
   // Al cambiar de pregunta, arriba del todo (si se bajó a leer la explicación).
   useEffect(() => {
     if (screen === 'exam') window.scrollTo({ top: 0 });
@@ -138,7 +139,7 @@ export default function DashboardApp({
   const [isNarrow, setIsNarrow] = useState(false);
   const [explFor, setExplFor] = useState<number | null>(null);
   useEffect(() => {
-    const mq = window.matchMedia('(max-width: 639px)');
+    const mq = window.matchMedia('(max-width: 639px), (pointer: coarse)');
     const update = () => setIsNarrow(mq.matches);
     update();
     mq.addEventListener('change', update);
@@ -149,8 +150,14 @@ export default function DashboardApp({
     const t = setTimeout(() => {
       setExplFor(currentIndex);
       const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      // Dos fotogramas para que la explicación ya esté pintada; baja a ella si no se ve entera.
       requestAnimationFrame(() => requestAnimationFrame(() => {
-        explRef.current?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+        const el = explRef.current;
+        if (!el) return;
+        const r = el.getBoundingClientRect();
+        if (r.top < 0 || r.bottom > window.innerHeight - 76) {
+          el.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+        }
       }));
     }, 2500);
     return () => clearTimeout(t);
@@ -1003,11 +1010,23 @@ export default function DashboardApp({
                 );
               })}
             </div>
-            {composition.length > 1 && <CompositionTags composition={composition} className="mb-3.5 max-sm:hidden" />}
             <div key={currentIndex} className="anim-slide">
             <div>
             <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 max-sm:mb-2">
-              <Badge variant="secondary" className="max-w-full whitespace-normal">{q.source} · {q.topic}</Badge>
+              {composition.length > 1 ? (
+                <button
+                  type="button"
+                  onClick={() => setSourcesOpen(o => !o)}
+                  aria-expanded={sourcesOpen}
+                  title="De dónde salen las preguntas de este examen"
+                  className="inline-flex min-w-0 max-w-[62%] items-center gap-1 rounded-full bg-accent px-2.5 py-1 text-left text-[12px] font-semibold text-accent-foreground outline-none transition-colors hover:bg-secondary/15 focus-visible:ring-[3px] focus-visible:ring-ring/40"
+                >
+                  <span className="truncate">{q.source} · {q.topic}</span>
+                  <ChevronRight className={cn('size-3.5 flex-none transition-transform', sourcesOpen && 'rotate-90')} aria-hidden="true" />
+                </button>
+              ) : (
+                <Badge variant="secondary" className="max-w-full whitespace-normal">{q.source} · {q.topic}</Badge>
+              )}
               <div className="ml-auto flex items-center gap-1.5">
                 <Button
                   type="button"
@@ -1031,6 +1050,12 @@ export default function DashboardApp({
                 </Button>
               </div>
             </div>
+            {sourcesOpen && composition.length > 1 && (
+              <div className="anim-fade mb-3 rounded-xl border border-border/60 bg-card/70 p-2.5">
+                <p className="mb-1.5 text-[11.5px] font-semibold text-muted-foreground">De dónde salen las preguntas de este examen</p>
+                <CompositionTags composition={composition} />
+              </div>
+            )}
             {q.image_url && (
               <img
                 src={q.image_url}
