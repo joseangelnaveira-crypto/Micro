@@ -17,7 +17,7 @@ import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/com
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@/components/ui/select';
+import AppSelect from '@/components/ui/app-select';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { Badge } from '@/components/ui/badge';
 import { Sun, Moon, WifiOff, Trash2, Bell, BellOff, Check, X, Flag, Flame, FlaskConical, History as HistoryIcon, BarChart3, Zap, TriangleAlert, Sparkles, ArrowRight, CalendarDays } from 'lucide-react';
@@ -1644,29 +1644,23 @@ export default function DashboardApp({
             {meta.sources.length > 1 && (
               <div className="flex flex-col gap-1.5">
                 <Label>Fuente</Label>
-                <Select value={sourceFilter} onValueChange={setSourceFilter}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="Todas">Todas las fuentes ({meta.total})</SelectItem>
-                    {meta.sources.map(s => (
-                      <SelectItem key={s.name} value={s.name}>{s.name} ({s.count})</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <AppSelect
+                  label="Fuente"
+                  value={sourceFilter}
+                  onValueChange={setSourceFilter}
+                  options={[{ value: 'Todas', label: `Todas las fuentes (${meta.total})` }, ...meta.sources.map(s => ({ value: s.name, label: `${s.name} (${s.count})` }))]}
+                />
               </div>
             )}
             {meta.topics.length > 1 && (
               <div className="flex flex-col gap-1.5">
                 <Label>Tema</Label>
-                <Select value={topicFilter} onValueChange={setTopicFilter}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="Todos">Todos los temas</SelectItem>
-                    {meta.topics.map(t => (
-                      <SelectItem key={t.name} value={t.name}>{t.name} ({t.count})</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <AppSelect
+                  label="Tema"
+                  value={topicFilter}
+                  onValueChange={setTopicFilter}
+                  options={[{ value: 'Todos', label: 'Todos los temas' }, ...meta.topics.map(t => ({ value: t.name, label: `${t.name} (${t.count})` }))]}
+                />
               </div>
             )}
             <div className="flex flex-col gap-1.5">
@@ -1722,14 +1716,12 @@ export default function DashboardApp({
             </div>
             <div className="flex flex-col gap-1.5">
               <Label>Penalización por fallo</Label>
-              <Select value={String(penalty)} onValueChange={v => setPenalty(Number(v))}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  {PENALTY_OPTIONS.map(o => (
-                    <SelectItem key={o.value} value={String(o.value)}>{o.label}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <AppSelect
+                label="Penalización por fallo"
+                value={String(penalty)}
+                onValueChange={v => setPenalty(Number(v))}
+                options={PENALTY_OPTIONS.map(o => ({ value: String(o.value), label: o.label }))}
+              />
             </div>
             </div>
           </details>
@@ -1847,25 +1839,23 @@ export default function DashboardApp({
               {meta.sources.length > 1 && (
                 <div className="mb-3.5 flex flex-col gap-1.5">
                   <Label>Fuente</Label>
-                  <Select value={searchSource} onValueChange={v => { setSearchSource(v); runSearch(searchQuery, v, searchTopic); }}>
-                    <SelectTrigger><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="Todas">Todas las fuentes</SelectItem>
-                      {meta.sources.map(s => <SelectItem key={s.name} value={s.name}>{s.name}</SelectItem>)}
-                    </SelectContent>
-                  </Select>
+                  <AppSelect
+                    label="Fuente de la búsqueda"
+                    value={searchSource}
+                    onValueChange={v => { setSearchSource(v); runSearch(searchQuery, v, searchTopic); }}
+                    options={[{ value: 'Todas', label: 'Todas las fuentes' }, ...meta.sources.map(s => ({ value: s.name, label: s.name }))]}
+                  />
                 </div>
               )}
               {meta.topics.length > 1 && (
                 <div className="mb-3.5 flex flex-col gap-1.5">
                   <Label>Tema</Label>
-                  <Select value={searchTopic} onValueChange={v => { setSearchTopic(v); runSearch(searchQuery, searchSource, v); }}>
-                    <SelectTrigger><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="Todos">Todos los temas</SelectItem>
-                      {meta.topics.map(t => <SelectItem key={t.name} value={t.name}>{t.name}</SelectItem>)}
-                    </SelectContent>
-                  </Select>
+                  <AppSelect
+                    label="Tema de la búsqueda"
+                    value={searchTopic}
+                    onValueChange={v => { setSearchTopic(v); runSearch(searchQuery, searchSource, v); }}
+                    options={[{ value: 'Todos', label: 'Todos los temas' }, ...meta.topics.map(t => ({ value: t.name, label: t.name }))]}
+                  />
                 </div>
               )}
               <Input
