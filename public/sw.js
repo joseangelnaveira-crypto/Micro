@@ -5,7 +5,11 @@
 //
 // Sube estos números cuando haga falta invalidar la caché de un despliegue anterior.
 const STATIC_CACHE = 'academia-static-v1';
-const DOC_CACHE = 'academia-docs-v1'; // debe coincidir con DOC_CACHE_NAME en src/lib/offline/sync.ts
+// v2: ya no se guardan /api/*, /admin ni /auth (antes una descarga de /api/export podía quedarse en caché).
+const DOC_CACHE = 'academia-docs-v2'; // debe coincidir con DOC_CACHE_NAME en src/lib/offline/sync.ts
+
+// Rutas que nunca se sirven ni se guardan desde la caché: datos privados o de un solo uso.
+const NEVER_CACHE = ['/api/', '/admin', '/auth/'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(STATIC_CACHE));
@@ -40,7 +44,8 @@ async function networkFirstDocument(request, url) {
   const cache = await caches.open(DOC_CACHE);
   try {
     const response = await fetch(request);
-    cache.put(url.pathname, response.clone());
+    // Solo páginas correctas (no redirecciones a /login ni errores).
+    if (response.ok && !response.redirected) cache.put(url.pathname, response.clone());
     return response;
   } catch {
     const cached = await caches.match(url.pathname, { ignoreSearch: true });
@@ -67,6 +72,7 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
+  if (NEVER_CACHE.some((p) => url.pathname.startsWith(p))) return;
 
   if (url.pathname.startsWith('/_next/static/')) {
     event.respondWith(cacheFirst(request, STATIC_CACHE));

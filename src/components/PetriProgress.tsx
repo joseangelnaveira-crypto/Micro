@@ -16,10 +16,13 @@ const SPOTS: [number, number, number][] = (() => {
   return out;
 })();
 
-export default function PetriProgress({ pct, className }: { pct: number; className?: string }) {
-  const shown = Math.round((Math.max(0, Math.min(100, pct)) / 100) * SPOTS.length);
+export default function PetriProgress({ pct, className, showLabel = true }: { pct: number; className?: string; showLabel?: boolean }) {
+  const p = Math.max(0, Math.min(100, pct));
+  // Raíz cuadrada: al principio brotan colonias más deprisa (con un 5 % ya se ven 6-7 y la placa
+  // no parece vacía); al final se llena igual. Con algo de progreso, al menos 3.
+  const shown = p <= 0 ? 0 : Math.max(3, Math.round(Math.sqrt(p / 100) * SPOTS.length));
   return (
-    <svg viewBox="0 0 100 100" className={className} role="img" aria-label={`Placa con el ${pct}% del ciclo completado`}>
+    <svg viewBox="0 0 100 100" className={className} role="img" aria-label={`Placa con el ${Math.round(p)}% del ciclo completado`}>
       <circle cx="50" cy="50" r="46" fill="color-mix(in srgb, var(--violet) 8%, transparent)" stroke="color-mix(in srgb, var(--violet) 35%, transparent)" strokeWidth="3" />
       <circle cx="50" cy="50" r="40" fill="none" stroke="color-mix(in srgb, var(--violet) 18%, transparent)" strokeWidth="1" />
       {SPOTS.slice(0, shown).map(([x, y, r], i) => (
@@ -31,6 +34,16 @@ export default function PetriProgress({ pct, className }: { pct: number; classNa
           style={{ animationDelay: `${i * 45}ms`, transformOrigin: `${x}px ${y}px` }}
         />
       ))}
+      {showLabel && (
+        <text
+          x="50" y="50" textAnchor="middle" dominantBaseline="central"
+          fontSize="19" fontWeight="800"
+          fill="var(--foreground)" stroke="var(--card)" strokeWidth="5" paintOrder="stroke"
+          style={{ fontVariantNumeric: 'tabular-nums' }}
+        >
+          {Math.round(p)}%
+        </text>
+      )}
     </svg>
   );
 }

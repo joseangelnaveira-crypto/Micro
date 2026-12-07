@@ -8,7 +8,7 @@ import {
 import { applyAttemptToStats } from '@/lib/exam-utils';
 
 // Debe coincidir con DOC_CACHE en public/sw.js.
-const DOC_CACHE_NAME = 'academia-docs-v1';
+export const DOC_CACHE_NAME = 'academia-docs-v2';
 
 export async function isBankReady(bankTotal: number, userId: string): Promise<boolean> {
   const cachedUserId = await getKv('cachedUserId');

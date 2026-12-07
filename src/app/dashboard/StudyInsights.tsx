@@ -63,7 +63,7 @@ export default function StudyInsights({
               return (
                 <div key={r.topic} className="anim-fade-up" style={{ animationDelay: `${Math.min(idx, 12) * 40}ms` }}>
                   <div className="mb-1 flex items-center justify-between gap-2">
-                    <span className="min-w-0 flex-1 truncate text-[13px] font-medium" title={r.topic}>{r.topic}</span>
+                    <span className="min-w-0 flex-1 text-[13px] font-medium leading-snug [overflow-wrap:anywhere]" title={r.topic}>{r.topic}</span>
                     <span className="flex flex-none items-center gap-2">
                       <b className={cn('font-mono text-[13px]', c.text)}>{r.accuracy}%</b>
                       <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => onPractice(r.topic)}>

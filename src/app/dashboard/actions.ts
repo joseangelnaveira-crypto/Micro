@@ -4,6 +4,8 @@ import { createClient } from '@/lib/supabase/server';
 import { fetchAllIds } from '@/lib/fetch-all';
 import type { Question, ExamAttempt, BankMeta, FinishExamPayload } from '@/lib/exam-types';
 import { shuffle, scoreAttempt, applyAttemptToStats, nextSrsState } from '@/lib/exam-utils';
+import { getNotesCount } from './notes-actions';
+import { hasPushSubscription } from './push-actions';
 
 export async function getBankMeta(): Promise<BankMeta> {
   const supabase = await createClient();
@@ -130,10 +132,66 @@ export async function startReviewExam(questionIds: string[]): Promise<Question[]
   return questionIds.map(id => byId.get(id)!).filter(Boolean);
 }
 
-export async function finishExam(payload: FinishExamPayload): Promise<ExamAttempt> {
+/** Tope de preguntas por examen que acepta el servidor (el simulacro más largo ronda las 150). */
+const MAX_EXAM_QUESTIONS = 400;
+const ANSWER_LETTERS = new Set(['A', 'B', 'C', 'D']);
+
+/**
+ * Valida y normaliza lo que manda el navegador: tamaños acotados, respuestas A-D o en blanco
+ * (si faltan respuestas al final, p. ej. se acabó el tiempo, cuentan como en blanco).
+ */
+function normalizePayload(p: FinishExamPayload): FinishExamPayload {
+  const bad = () => { throw new Error('Examen no válido'); };
+  if (!p || !Array.isArray(p.questionIds) || p.questionIds.length === 0 || p.questionIds.length > MAX_EXAM_QUESTIONS) bad();
+  if (!p.questionIds.every(id => typeof id === 'string' && id.length > 0 && id.length <= 64)) bad();
+  if (typeof p.clientUuid !== 'string' || p.clientUuid.length === 0 || p.clientUuid.length > 64) bad();
+  const rawAnswers = Array.isArray(p.answers) ? p.answers : [];
+  if (rawAnswers.length > p.questionIds.length) bad();
+  const answers = p.questionIds.map((_, i) => {
+    const a = rawAnswers[i];
+    return typeof a === 'string' && ANSWER_LETTERS.has(a) ? a : null;
+  });
+  const flagged = Array.isArray(p.flaggedIds) ? p.flaggedIds.filter(id => typeof id === 'string' && id.length <= 64).slice(0, MAX_EXAM_QUESTIONS) : [];
+  const clip = (s: unknown) => (typeof s === 'string' ? s.slice(0, 200) : null);
+  return {
+    ...p,
+    answers,
+    correctByQuestion: p.questionIds.map((_, i) => !!p.correctByQuestion?.[i]),
+    flaggedIds: flagged,
+    durationMs: Math.max(0, Math.min(Number(p.durationMs) || 0, 24 * 60 * 60 * 1000)),
+    passMark: Math.max(0, Math.min(Number(p.passMark) || 0, 100)),
+    penalty: Math.max(0, Math.min(Number(p.penalty) || 0, 1)),
+    source: clip(p.source),
+    topic: clip(p.topic),
+    affectsCycle: !!p.affectsCycle,
+  };
+}
+
+function chunks<T>(arr: T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < arr.length; i += size) out.push(arr.slice(i, i + size));
+  return out;
+}
+
+export async function finishExam(rawPayload: FinishExamPayload): Promise<ExamAttempt> {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) throw new Error('No autenticado');
+
+  const payload = normalizePayload(rawPayload);
+  const uniqueIds = [...new Set(payload.questionIds)];
+
+  // Los aciertos se recalculan aquí contra el banco (no se fía de lo que diga el navegador).
+  // Si una pregunta ya no existe en el banco, se usa el valor que mandó el cliente.
+  const correctLetter = new Map<string, string>();
+  for (const ids of chunks(uniqueIds, 100)) {
+    const { data } = await supabase.from('questions').select('id, correct').in('id', ids);
+    for (const q of data ?? []) correctLetter.set(q.id, q.correct);
+  }
+  payload.correctByQuestion = payload.questionIds.map((id, i) => {
+    const letter = correctLetter.get(id);
+    return letter ? payload.answers[i] === letter : payload.correctByQuestion[i];
+  });
 
   const { total, correct, incorrect, blank, score } = scoreAttempt(payload);
 
@@ -173,31 +231,34 @@ export async function finishExam(payload: FinishExamPayload): Promise<ExamAttemp
   // inteligente/repetición cuentan para el ciclo.
   // La repetición espaciada (interval_days/ease/due_at) vive en columnas de la migración 10.
   // Si todavía no está aplicada en Supabase se omite sin romper el examen.
-  let srsAvailable = true;
-  for (let i = 0; i < payload.questionIds.length; i++) {
-    const qId = payload.questionIds[i];
-    const wasCorrect = payload.correctByQuestion[i];
-    const { data: existing } = await supabase
-      .from('question_stats')
-      .select('*')
-      .eq('user_id', user.id)
-      .eq('question_id', qId)
-      .maybeSingle();
+  // Todo en bloque: una lectura de las estadísticas existentes y una escritura (antes eran
+  // dos consultas por pregunta, una detrás de otra).
+  type StatRow = { question_id: string; seen: number; correct: number; last_seen_at: string | null; interval_days?: number | null; ease?: number | null };
+  const existingById = new Map<string, StatRow>();
+  for (const ids of chunks(uniqueIds, 100)) {
+    const { data } = await supabase.from('question_stats').select('*').eq('user_id', user.id).in('question_id', ids);
+    for (const row of (data ?? []) as StatRow[]) existingById.set(row.question_id, row);
+  }
 
-    const base = {
-      user_id: user.id,
+  // Si una pregunta saliera repetida en el mismo examen, se encadenan sus actualizaciones.
+  const next = new Map<string, StatRow & { due_at?: string | null }>();
+  payload.questionIds.forEach((qId, i) => {
+    const prev = next.get(qId) ?? existingById.get(qId) ?? null;
+    const wasCorrect = payload.correctByQuestion[i];
+    next.set(qId, {
       question_id: qId,
-      ...applyAttemptToStats(existing, wasCorrect, payload.affectsCycle),
-    };
-    if (srsAvailable) {
-      const { error: srsError } = await supabase.from('question_stats').upsert(
-        { ...base, ...nextSrsState(existing, wasCorrect) },
-        { onConflict: 'user_id,question_id' }
-      );
-      if (!srsError) continue;
-      srsAvailable = false;
-    }
-    await supabase.from('question_stats').upsert(base, { onConflict: 'user_id,question_id' });
+      ...applyAttemptToStats(prev, wasCorrect, payload.affectsCycle),
+      ...nextSrsState(prev, wasCorrect),
+    });
+  });
+  const rows = [...next.values()].map(r => ({ user_id: user.id, ...r }));
+
+  const { error: srsError } = await supabase.from('question_stats').upsert(rows, { onConflict: 'user_id,question_id' });
+  if (srsError) {
+    // Sin la migración 10 (columnas de repetición espaciada) se guardan solo las básicas.
+    const basic = rows.map(({ user_id, question_id, seen, correct, last_seen_at }) => ({ user_id, question_id, seen, correct, last_seen_at }));
+    const { error } = await supabase.from('question_stats').upsert(basic, { onConflict: 'user_id,question_id' });
+    if (error) throw new Error(error.message);
   }
 
   return attempt as ExamAttempt;
@@ -505,11 +566,15 @@ export async function searchQuestions(params: {
 }): Promise<Question[]> {
   if (params.query.trim().length < 2) return [];
   const supabase = await createClient();
-  const q = params.query.trim();
+  // El texto va entre comillas dobles (escapando \ y ") para que comas, paréntesis o puntos
+  // no rompan ni alteren el filtro de PostgREST.
+  const q = params.query.trim().slice(0, 100).replace(/[\\"]/g, m => '\\' + m);
+  const pat = `"%${q}%"`;
+  const fields = ['question', 'option_a', 'option_b', 'option_c', 'option_d', 'explanation'];
   let query = supabase
     .from('questions')
     .select('*')
-    .or(`question.ilike.%${q}%,option_a.ilike.%${q}%,option_b.ilike.%${q}%,option_c.ilike.%${q}%,option_d.ilike.%${q}%,explanation.ilike.%${q}%`)
+    .or(fields.map(f => `${f}.ilike.${pat}`).join(','))
     .limit(30);
   if (params.source) query = query.eq('source', params.source);
   if (params.topic) query = query.eq('topic', params.topic);
@@ -606,11 +671,22 @@ export async function setExamDate(date: string | null): Promise<void> {
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) throw new Error('No autenticado');
 
-  const { error } = await supabase
+  if (date !== null && !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('Fecha no válida');
+
+  // Función de la migración 12: cambia SOLO exam_date de tu perfil (el UPDATE directo de
+  // profiles está reservado al admin por RLS y para un usuario normal no hacía nada).
+  const { error: rpcError } = await supabase.rpc('set_exam_date', { p_date: date });
+  if (!rpcError) return;
+
+  // Sin la migración 12: UPDATE directo (solo funciona para el admin). Se comprueba que haya
+  // cambiado una fila para no fingir que se guardó.
+  const { data, error } = await supabase
     .from('profiles')
     .update({ exam_date: date })
-    .eq('id', user.id);
+    .eq('id', user.id)
+    .select('id');
   if (error) throw new Error(error.message);
+  if (!data || data.length === 0) throw new Error('No se pudo guardar la fecha (falta aplicar la migración 12 en Supabase).');
 }
 
 export async function reportQuestionError(questionId: string, reason: string): Promise<void> {
@@ -618,7 +694,7 @@ export async function reportQuestionError(questionId: string, reason: string): P
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) throw new Error('No autenticado');
 
-  const trimmed = reason.trim();
+  const trimmed = String(reason ?? '').trim().slice(0, 2000);
   if (!trimmed) throw new Error('Escribe qué está mal en la pregunta.');
 
   const { error } = await supabase.from('question_reports').insert({
@@ -756,4 +832,45 @@ export async function startBoostSession(numQuestions = 20): Promise<Question[]> 
   const { data: questions } = await supabase.from('questions').select('*').in('id', chosen);
   const byId = new Map((questions ?? []).map(q => [q.id, q as Question]));
   return shuffle(chosen.map(id => byId.get(id)!).filter(Boolean));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Carga agrupada de la portada. Las Server Actions de una página se ejecutan de una en una, así
+// que 8 llamadas sueltas iban en fila. Estas dos lanzan sus consultas en paralelo en el servidor:
+// primero lo ligero y visible (ciclo, repasos, racha…) y después lo pesado (historial, estadísticas).
+// Cada parte tiene su valor por defecto: si una falla, el resto llega igual.
+// ---------------------------------------------------------------------------------------------
+
+export type HomeSnapshot = {
+  cycle: { total: number; unseen: number } | null;
+  dueCount: number;
+  notesCount: number;
+  streak: StreakInfo | null;
+  pushEnabled: boolean;
+};
+
+export async function getHomeSnapshot(): Promise<HomeSnapshot> {
+  const [cycle, dueCount, notesCount, streak, pushEnabled] = await Promise.all([
+    getCycleProgress().catch(() => null),
+    getDueCount().catch(() => 0),
+    getNotesCount().catch(() => 0),
+    getStreak().catch(() => null),
+    hasPushSubscription().catch(() => false),
+  ]);
+  return { cycle, dueCount, notesCount, streak, pushEnabled };
+}
+
+export type ProgressSnapshot = {
+  history: ExamAttempt[] | null;
+  stats: StudyStats | null;
+  activity: ActivityRow[] | null;
+};
+
+export async function getProgressSnapshot(): Promise<ProgressSnapshot> {
+  const [history, stats, activity] = await Promise.all([
+    getHistory().catch(() => null),
+    getStudyStats().catch(() => null),
+    getActivity().catch(() => null),
+  ]);
+  return { history, stats, activity };
 }

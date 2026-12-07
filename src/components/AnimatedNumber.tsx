@@ -6,7 +6,9 @@ import { useEffect, useRef, useState } from 'react';
 // (así no gasta la animación dentro de un desplegable cerrado). Respeta prefers-reduced-motion
 // (en ese caso salta directo al valor final).
 export default function AnimatedNumber({ value, duration = 800 }: { value: number; duration?: number }) {
-  const [shown, setShown] = useState(value);
+  // Empieza en 0 (no en el valor final): antes se veía el número, saltaba a 0 al aparecer en
+  // pantalla y volvía a contar. Con movimiento reducido salta al valor en cuanto se ve.
+  const [shown, setShown] = useState(0);
   const [visible, setVisible] = useState(false);
   const fromRef = useRef(0);
   const firstRef = useRef(true);

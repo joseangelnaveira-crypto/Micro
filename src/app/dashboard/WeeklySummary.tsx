@@ -66,7 +66,7 @@ export default function WeeklySummary({ rows }: { rows: ActivityRow[] }) {
     <div className="mb-5">
       <div className="mb-2 flex items-baseline justify-between gap-2">
         <span className="text-[13px] font-semibold">Esta semana</span>
-        <span className="font-mono text-[12px] text-muted-foreground">
+        <span className="text-[12px] tabular-nums text-muted-foreground">
           {cur.exams} {cur.exams === 1 ? 'examen' : 'exámenes'} en los últimos 7 días
         </span>
       </div>
@@ -78,8 +78,8 @@ export default function WeeklySummary({ rows }: { rows: ActivityRow[] }) {
         <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
           {tiles.map((t, i) => (
             <div key={t.label} className="anim-fade-up rounded-2xl border border-border bg-gradient-to-br from-secondary/[0.07] to-transparent p-3.5" style={{ animationDelay: `${i * 60}ms` }}>
-              <b className="block font-mono text-[24px] font-bold leading-none tracking-tight tabular-nums"><AnimValue value={t.value} /></b>
-              <span className="mt-1 block font-mono text-[10.5px] uppercase tracking-[1px] text-muted-foreground">{t.label}</span>
+              <b className="block text-[24px] font-extrabold leading-none tracking-tight tabular-nums"><AnimValue value={t.value} /></b>
+              <span className="mt-1.5 block text-[11px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">{t.label}</span>
               <div className="mt-1.5">{t.node}</div>
             </div>
           ))}

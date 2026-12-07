@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { createClient } from '@/lib/supabase/client';
+import { signOutAndClear } from '@/lib/sign-out';
 import { useInstallPWA } from '@/lib/use-install-pwa';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
@@ -79,9 +79,9 @@ export default function DashboardHeader({
     return () => mq.removeEventListener('change', onChange);
   }, []);
 
-  async function handleSignOut() {
-    await createClient().auth.signOut();
-    window.location.href = '/login';
+  function handleSignOut() {
+    setOpen(false);
+    void signOutAndClear();
   }
 
   function go(target: HeaderTarget) {

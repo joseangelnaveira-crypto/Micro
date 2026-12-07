@@ -88,6 +88,9 @@
 
 @theme inline{
   --font-display: var(--font-display);
+  /* «font-mono» ya no es la letra de máquina de escribir del sistema (desentonaba con el resto):
+     es la misma Plus Jakarta con cifras de ancho fijo (ver .font-mono más abajo). */
+  --font-mono: var(--font-display), ui-sans-serif, system-ui, sans-serif;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -414,6 +417,19 @@ body.dark-mode::before{
   50%      { filter: drop-shadow(0 0 10px rgba(255, 224, 138, 0.9)); }
 }
 .anim-goal { animation: goal-pulse 2.4s ease-in-out infinite; }
+
+/* Cifras de ancho fijo donde antes había letra monoespaciada (para que no bailen al contar) */
+@layer utilities {
+  .font-mono { font-variant-numeric: tabular-nums; }
+}
+
+/* Despliegues (ajustes del examen, nota personal, filtros de la revisión): bajan suavemente */
+@keyframes expand-in {
+  from { opacity: 0; transform: translateY(-6px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+.anim-expand { animation: expand-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+details[open] > :not(summary) { animation: expand-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both; }
 
 /* Fundido entre pantallas y al cambiar tema/color (View Transitions) */
 ::view-transition-old(root), ::view-transition-new(root) { animation-duration: 260ms; animation-timing-function: ease-out; }

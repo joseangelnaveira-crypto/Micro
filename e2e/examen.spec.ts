@@ -21,6 +21,8 @@ async function setNumQuestions(page: import('@playwright/test').Page, n: number)
 test('generar y terminar un examen', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', e => errors.push(e.message));
+  // Cualquier bloqueo de la política de seguridad (CSP de next.config.js) cuenta como error.
+  page.on('console', m => { if (/Content Security Policy|Refused to/i.test(m.text())) errors.push(m.text()); });
 
   await page.goto('/login');
   await page.waitForLoadState('networkidle'); // espera a que React hidrate el formulario
@@ -96,7 +98,7 @@ test('sesión de refuerzo arranca un examen', async ({ page }) => {
   await page.getByRole('button', { name: 'Entrar' }).click();
   await expect(page.getByText('Generar examen').first()).toBeVisible({ timeout: 60_000 });
 
-  const boost = page.getByRole('button', { name: /Sesión de refuerzo/ });
+  const boost = page.getByRole('button', { name: /^Refuerzo/ });
   await expect(boost).toBeEnabled({ timeout: 60_000 }); // se activa cuando cargan las estadísticas
   await boost.click();
   await expect(page.getByText(/PREGUNTA 1 \/ \d+/)).toBeVisible({ timeout: 60_000 });
@@ -132,4 +134,40 @@ test('color de acento y tema oscuro se aplican y se recuerdan', async ({ page })
   await page.getByRole('radio', { name: 'Violeta' }).click();
   await page.getByRole('button', { name: 'Cambiar tema' }).click();
   expect(errors, `Errores de página: ${errors.join(' | ')}`).toEqual([]);
+});
+
+test('cerrar sesión borra los datos de la cuenta guardados en el dispositivo', async ({ page }) => {
+  await page.goto('/login');
+  await page.waitForLoadState('networkidle');
+  await page.getByLabel('Email').fill(email!);
+  await page.getByLabel('Contraseña', { exact: true }).fill(password!);
+  await page.getByRole('button', { name: 'Entrar' }).click();
+  await expect(page.getByText('Generar examen').first()).toBeVisible({ timeout: 60_000 });
+  await page.waitForLoadState('networkidle');
+
+  // Simula datos guardados: examen a medias, logros vistos, una página en la caché del SW y el IndexedDB.
+  await page.evaluate(async () => {
+    localStorage.setItem('academia_exam_progress_v1', '{"x":1}');
+    localStorage.setItem('academia_achievements_seen', '[]');
+    localStorage.setItem('academia_accent', 'verde'); // preferencia del dispositivo: se conserva
+    const c = await caches.open('academia-docs-v2');
+    await c.put('/dashboard', new Response('privado'));
+  });
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.getByRole('button', { name: 'Salir' }).click();
+  await page.waitForURL(/\/login/, { timeout: 30_000 });
+
+  const after = await page.evaluate(async () => ({
+    progress: localStorage.getItem('academia_exam_progress_v1'),
+    seen: localStorage.getItem('academia_achievements_seen'),
+    accent: localStorage.getItem('academia_accent'),
+    // Tras volver a /login el SW puede guardar esa página otra vez; lo privado es /dashboard.
+    dashboardCached: !!(await caches.match('/dashboard')),
+  }));
+  expect(after.progress).toBeNull();
+  expect(after.seen).toBeNull();
+  expect(after.accent).toBe('verde');
+  expect(after.dashboardCached).toBe(false);
+  await page.evaluate(() => localStorage.removeItem('academia_accent'));
 });

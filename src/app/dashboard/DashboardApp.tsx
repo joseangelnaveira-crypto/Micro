@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Question, ExamAttempt, BankMeta, FinishExamPayload } from '@/lib/exam-types';
-import { startExam, startReviewExam, startSmartReview, startOfficialExam, startDueReview, getDueCount, finishExam, getHistory, getStudyStats, searchQuestions, getCycleProgress, deleteExamAttempt, reportQuestionError, setExamDate as setExamDateAction, getStreak, getActivity, startBoostSession, type StudyStats, type StreakInfo, type ActivityRow } from './actions';
+import { startExam, startReviewExam, startSmartReview, startOfficialExam, startDueReview, getDueCount, finishExam, getHomeSnapshot, getProgressSnapshot, searchQuestions, getCycleProgress, deleteExamAttempt, reportQuestionError, setExamDate as setExamDateAction, startBoostSession, type StudyStats, type StreakInfo, type ActivityRow } from './actions';
 import {
   offlineStartExam, offlineStartReviewExam, offlineStartSmartReview, offlineSearchQuestions,
 } from '@/lib/offline/exam-engine';
@@ -37,9 +37,8 @@ import StudyInsights from './StudyInsights';
 import ActivityMap, { questionsPerDay, dayKey } from './ActivityMap';
 import WeeklySummary from './WeeklySummary';
 import { getNotesCount, startNotesReview } from './notes-actions';
-import { formatDuration, formatDate, examComposition, StatBlock, CompositionTags, TrendChart } from './dashboard-parts';
+import { formatDuration, formatDate, examComposition, StatBlock, CompositionTags, TrendChart, SectionSummary } from './dashboard-parts';
 
-import { hasPushSubscription } from './push-actions';
 import { enableReminders, disableReminders } from '@/lib/push-client';
 
 type Screen = 'home' | 'exam' | 'results' | 'review';
@@ -190,6 +189,7 @@ export default function DashboardApp({
   const [confettiTrigger, setConfettiTrigger] = useState(0);
 
   // ---- Avisos, logros y celebraciones ----
+  const [officialPickerOpen, setOfficialPickerOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const toastId = useRef(0);
   const pushToast = (t: Omit<ToastItem, 'id'>) => setToasts(list => [...list.slice(-2), { ...t, id: ++toastId.current }]);
@@ -324,32 +324,51 @@ export default function DashboardApp({
     await drainQueue();
     setPendingSyncCount(await hasPendingSync());
     setSyncing(false);
-    refreshHistory();
-    refreshStats();
-    getCycleProgress().then(setGlobalCycle);
+    refreshAll();
+  }
+
+  /** Recarga toda la portada en dos llamadas agrupadas (ver getHomeSnapshot/getProgressSnapshot). */
+  async function refreshAll() {
+    setLoadingHistory(true);
+    try {
+      const home = await getHomeSnapshot();
+      if (home.cycle) setGlobalCycle(home.cycle);
+      setDueCount(home.dueCount);
+      setNotesCount(home.notesCount);
+      if (home.streak) setStreak(home.streak);
+      setRemindersEnabled(home.pushEnabled);
+    } catch { /* sin conexión o sesión caducada: se queda lo que hubiera */ }
+    if (!isDefaultFilter) refreshFilterCycle();
+    await refreshHistory();
+  }
+
+  function refreshFilterCycle() {
     getCycleProgress({
       source: sourceFilter === 'Todas' ? null : sourceFilter,
       topic: topicFilter === 'Todos' ? null : topicFilter,
-    }).then(setFilterCycle);
+    }).then(setFilterCycle).catch(() => {});
   }
 
-  useEffect(() => { if (isOnline) getDueCount().then(setDueCount).catch(() => {}); }, [isOnline, screen]);
-  useEffect(() => { if (isOnline && screen === 'home') getNotesCount().then(setNotesCount).catch(() => {}); }, [isOnline, screen]);
+  // Al volver a la portada se actualizan los contadores de repaso y notas (la carga inicial ya los trae).
+  const firstHomeRef = useRef(true);
+  useEffect(() => {
+    if (!isOnline || screen !== 'home') return;
+    if (firstHomeRef.current) { firstHomeRef.current = false; return; }
+    getDueCount().then(setDueCount).catch(() => {});
+    getNotesCount().then(setNotesCount).catch(() => {});
+  }, [isOnline, screen]);
 
   useEffect(() => {
     const online = navigator.onLine;
     setIsOnline(online);
     if (online) {
-      // Las Server Actions se ejecutan de una en una: primero la más rápida y visible (ciclo), luego las pesadas.
-      getCycleProgress().then(setGlobalCycle).catch(() => {});
-      refreshHistory();
-      refreshStats();
-      syncBankIfNeeded();
+      // Las Server Actions se ejecutan de una en una: dos llamadas agrupadas (lo visible primero) y
+      // después la descarga del banco para el modo sin conexión.
+      refreshAll().then(() => syncBankIfNeeded()).catch(() => {});
     } else {
       setLoadingHistory(false);
     }
     hasPendingSync().then(setPendingSyncCount);
-    hasPushSubscription().then(setRemindersEnabled);
 
     function handleOnline() {
       setIsOnline(true);
@@ -391,12 +410,13 @@ export default function DashboardApp({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Sin filtros, el ciclo del filtro es el global (ya cargado); solo se consulta si hay filtro.
+  const isDefaultFilter = sourceFilter === 'Todas' && topicFilter === 'Todos';
   useEffect(() => {
-    getCycleProgress({
-      source: sourceFilter === 'Todas' ? null : sourceFilter,
-      topic: topicFilter === 'Todos' ? null : topicFilter,
-    }).then(setFilterCycle);
+    if (!isDefaultFilter) refreshFilterCycle();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sourceFilter, topicFilter]);
+  const shownFilterCycle = isDefaultFilter ? globalCycle : filterCycle;
 
   function toggleDarkMode() {
     const next = !darkMode;
@@ -458,18 +478,16 @@ export default function DashboardApp({
     setRemindersBusy(false);
   }
 
+  /** Historial, estadísticas y actividad en una sola llamada (consultas en paralelo en el servidor). */
   async function refreshHistory() {
     setLoadingHistory(true);
-    const h = await getHistory();
-    setHistory(h);
+    try {
+      const p = await getProgressSnapshot();
+      if (p.history) setHistory(p.history);
+      if (p.stats) setStudyStats(p.stats);
+      if (p.activity) setActivity(p.activity);
+    } catch { /* noop */ }
     setLoadingHistory(false);
-    getStreak().then(setStreak).catch(() => { /* noop */ });
-    getActivity().then(setActivity).catch(() => { /* noop */ });
-  }
-
-  async function refreshStats() {
-    const s = await getStudyStats();
-    setStudyStats(s);
   }
 
   const [, setTick] = useState(0);
@@ -577,14 +595,15 @@ export default function DashboardApp({
     handleStart(questions, false);
   }
 
-  async function handleOfficialExam() {
-    if (sourceFilter === 'Todas') {
-      showAlert('Elige primero en «Fuente» el examen oficial que quieres simular.');
-      return;
-    }
+  /** Sin fuente elegida abre el selector de examen; con `pick` (desde el selector) la fija y empieza. */
+  async function handleOfficialExam(pick?: string) {
+    const src = pick ?? sourceFilter;
+    if (src === 'Todas') { setOfficialPickerOpen(true); return; }
+    setOfficialPickerOpen(false);
+    if (pick) setSourceFilter(pick);
     if (!isOnline) { showAlert('El simulacro oficial necesita conexión para cargar el examen en su orden original.'); return; }
     setStarting(true);
-    const questions = await startOfficialExam(sourceFilter);
+    const questions = await startOfficialExam(src);
     setStarting(false);
     if (questions.length === 0) { showAlert('Ese lote no tiene preguntas.'); return; }
     handleStart(questions, false, true);
@@ -825,10 +844,9 @@ export default function DashboardApp({
     const finalResults = override ?? (realModeRef.current ? buildRealResults() : results);
     if (override || realModeRef.current) setResults(finalResults);
     const questionIds = examQuestions.map(q => q.id);
-    const sortedResults = finalResults
-      .slice()
-      .sort((a, b) => questionIds.indexOf(a.question.id) - questionIds.indexOf(b.question.id));
-    const answers = sortedResults.map(r => r.selected);
+    // Una respuesta por pregunta, en su orden; las no contestadas (p. ej. se acabó el tiempo)
+    // van en blanco. Antes solo se mandaban las contestadas y las demás contaban como fallo.
+    const answers = examQuestions.map(q => finalResults.find(r => r.question.id === q.id)?.selected ?? null);
     const correctByQuestion = examQuestions.map(q => {
       const r = finalResults.find(res => res.question.id === q.id);
       return !!r?.isCorrect;
@@ -879,15 +897,7 @@ export default function DashboardApp({
     const perfect = attempt.score === 100;
     const strong = passed && attempt.score - attempt.pass_mark >= 20;
     if (perfect || strong) setConfettiTrigger(c => c + 1);
-    if (isOnline) {
-      refreshHistory();
-      refreshStats();
-      getCycleProgress().then(setGlobalCycle);
-      getCycleProgress({
-        source: sourceFilter === 'Todas' ? null : sourceFilter,
-        topic: topicFilter === 'Todos' ? null : topicFilter,
-      }).then(setFilterCycle);
-    }
+    if (isOnline) refreshAll();
   }
 
   finishRef.current = finish;
@@ -1138,7 +1148,8 @@ export default function DashboardApp({
                   onClick={() => { setReportingQuestionId(q.id); setReportReason(''); }}
                 >
                   <TriangleAlert className="size-4 sm:hidden" aria-hidden="true" />
-                  <span className="sr-only sm:not-sr-only">Reportar error</span>
+                  <span className="sm:hidden">Error</span>
+                  <span className="hidden sm:inline">Reportar error</span>
                 </Button>
                 <Button
                   type="button"
@@ -1670,6 +1681,7 @@ export default function DashboardApp({
               <PetriProgress
                 pct={Math.round(((globalCycle.total - globalCycle.unseen) / globalCycle.total) * 100)}
                 className="absolute right-3 top-3 size-[72px] md:size-20"
+                showLabel={false}
               />
             )}
             <div>
@@ -1884,10 +1896,10 @@ export default function DashboardApp({
                 <a href="/admin/questions" className="font-bold text-secondary hover:underline">Impórtalas desde el panel de administrador</a>
               ) : 'Pídele al administrador que las suba.'}
             </p>
-          ) : filterCycle && (
+          ) : shownFilterCycle && (
             <p className="mt-4 text-[13.5px] leading-relaxed text-muted-foreground">
-              Se generará un examen con {Math.min(numQuestions, filterCycle.total)} de las {filterCycle.total} preguntas disponibles
-              {sourceFilter !== 'Todas' || topicFilter !== 'Todos' ? ' con este filtro' : ''} ({filterCycle.unseen} pendientes todavía en el ciclo).
+              Se generará un examen con {Math.min(numQuestions, shownFilterCycle.total)} de las {shownFilterCycle.total} preguntas disponibles
+              {sourceFilter !== 'Todas' || topicFilter !== 'Todos' ? ' con este filtro' : ''} ({shownFilterCycle.unseen} pendientes todavía en el ciclo).
             </p>
           )}
 
@@ -1896,49 +1908,65 @@ export default function DashboardApp({
               {starting ? 'Generando…' : 'Empezar examen'}
             </Button>
           </div>
-          <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
-            <Button
-              type="button" variant="secondary" size="sm"
-              disabled={starting || !smartAvailable} onClick={handleBoost}
-              title="20 preguntas: lo que toca repasar hoy más lo que más fallas"
-            >
-              <Zap className="size-3.5" /> Sesión de refuerzo
-            </Button>
-            <Button
-              type="button" variant="outline" size="sm"
-              disabled={starting || !smartAvailable} onClick={handleSmartReview}
-              title="Prioriza las preguntas con más fallos"
-            >
-              Repaso inteligente
-            </Button>
-            <Button
-              type="button" variant="outline" size="sm"
-              disabled={starting || sourceFilter === 'Todas'} onClick={handleOfficialExam}
-              title="Elige un examen en «Fuente»: se carga entero y en su orden original"
-            >
-              Simulacro oficial
-            </Button>
-            <Button
-              type="button" variant="outline" size="sm"
-              disabled={starting || dueCount === 0} onClick={handleDueReview}
-              title="Preguntas que la repetición espaciada te toca ver hoy"
-            >
-              Repaso espaciado{dueCount > 0 ? ` (${dueCount})` : ''}
-            </Button>
-            {notesCount > 0 && (
-              <Button
-                type="button" variant="outline" size="sm"
-                disabled={starting} onClick={handleNotesReview}
-                title="Solo las preguntas en las que escribiste una nota personal"
+          {/* Otros modos: fichas con icono y una línea que explica cada uno */}
+          <div className="mt-4 mb-2 text-[11px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">Otros modos</div>
+          <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+            {([
+              { key: 'boost', icon: <Zap className="size-[18px]" />, title: 'Refuerzo', desc: '20 preguntas: repasos de hoy y lo que más fallas', onClick: handleBoost, disabled: !smartAvailable, accent: true },
+              { key: 'smart', icon: <Sparkles className="size-[18px]" />, title: 'Repaso inteligente', desc: 'Prioriza las preguntas que más fallas', onClick: handleSmartReview, disabled: !smartAvailable },
+              { key: 'official', icon: <Trophy className="size-[18px]" />, title: 'Simulacro oficial', desc: sourceFilter === 'Todas' ? 'Un examen real entero, en su orden' : sourceFilter, onClick: () => handleOfficialExam(), disabled: false },
+              { key: 'due', icon: <CalendarDays className="size-[18px]" />, title: 'Repaso espaciado', desc: dueCount > 0 ? `${dueCount} ${dueCount === 1 ? 'pregunta toca' : 'preguntas tocan'} hoy` : 'Nada pendiente hoy', onClick: handleDueReview, disabled: dueCount === 0 },
+              ...(notesCount > 0 ? [{ key: 'notes', icon: <Lightbulb className="size-[18px]" />, title: `Mis notas (${notesCount})`, desc: 'Solo preguntas con nota personal', onClick: handleNotesReview, disabled: false }] : []),
+            ] as { key: string; icon: React.ReactNode; title: string; desc: string; onClick: () => void; disabled: boolean; accent?: boolean }[]).map(m => (
+              <button
+                key={m.key}
+                type="button"
+                onClick={m.onClick}
+                disabled={starting || m.disabled}
+                className={cn(
+                  'group/mode flex min-h-[92px] flex-col items-start gap-1.5 rounded-2xl border p-3 text-left outline-none transition-all duration-200',
+                  'focus-visible:ring-[3px] focus-visible:ring-ring/40 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50',
+                  'hover:-translate-y-0.5 hover:shadow-[var(--shadow-paper-hover)] disabled:hover:translate-y-0 disabled:hover:shadow-none',
+                  m.accent ? 'border-secondary/50 bg-secondary/[0.06]' : 'border-border bg-card'
+                )}
               >
-                Mis notas ({notesCount})
-              </Button>
-            )}
+                <span className={cn('flex size-8 items-center justify-center rounded-lg transition-transform duration-200 group-hover/mode:scale-110', m.accent ? 'bg-secondary text-secondary-foreground' : 'bg-secondary/10 text-secondary')}>
+                  {m.icon}
+                </span>
+                <span className="text-[13.5px] font-bold leading-tight">{m.title}</span>
+                <span className="line-clamp-2 text-[11.5px] leading-snug text-muted-foreground">{m.desc}</span>
+              </button>
+            ))}
           </div>
-          <p className="mt-2.5 text-[12.5px] text-muted-foreground">
-            {sourceFilter === 'Todas' ? 'Para el simulacro oficial elige antes un examen en «Fuente».' : 'El simulacro oficial usa la nota de corte, el tiempo y la penalización de arriba.'}
-            {!smartAvailable && ' El repaso inteligente se activa al responder tus primeras preguntas.'}
-          </p>
+          {!smartAvailable && (
+            <p className="mt-2.5 text-[12.5px] text-muted-foreground">El refuerzo y el repaso inteligente se activan al responder tus primeras preguntas.</p>
+          )}
+
+          {/* Selector del examen para el simulacro oficial */}
+          <Dialog open={officialPickerOpen} onOpenChange={setOfficialPickerOpen}>
+            <DialogContent className="max-w-[440px]">
+              <DialogHeader>
+                <DialogTitle>¿Qué examen quieres simular?</DialogTitle>
+              </DialogHeader>
+              <p className="text-[13px] text-muted-foreground">
+                Se carga entero y en su orden original, con la nota de corte, el tiempo y la penalización de «Ajustes del examen».
+              </p>
+              <div className="-mx-1 flex max-h-[55dvh] flex-col gap-1 overflow-y-auto px-1">
+                {meta.sources.slice().sort((a, b) => a.name.localeCompare(b.name, 'es')).map(s => (
+                  <button
+                    key={s.name}
+                    type="button"
+                    disabled={starting}
+                    onClick={() => handleOfficialExam(s.name)}
+                    className="flex items-center justify-between gap-3 rounded-xl border border-border px-3.5 py-3 text-left text-[14px] font-semibold outline-none transition-colors hover:border-secondary/60 hover:bg-secondary/[0.05] focus-visible:ring-[3px] focus-visible:ring-ring/40"
+                  >
+                    <span className="min-w-0">{s.name}</span>
+                    <span className="flex-none text-[12px] font-medium tabular-nums text-muted-foreground">{s.count} preg.</span>
+                  </button>
+                ))}
+              </div>
+            </DialogContent>
+          </Dialog>
         </CardContent>
       </Card>
 
@@ -1946,9 +1974,7 @@ export default function DashboardApp({
         <Card id="section-stats" className="anim-fade-up mb-4" style={{ animationDelay: "240ms" }}>
           <CardContent>
             <details className="group">
-              <summary className="font-display mb-0 flex cursor-pointer list-none items-center gap-2 text-[19px] italic marker:content-none group-open:mb-3.5">
-                <IconChart /> Estadísticas de estudio
-              </summary>
+              <SectionSummary icon={<IconChart />} title="Estadísticas de estudio" subtitle={`${history.length} ${history.length === 1 ? 'examen' : 'exámenes'} · ${studyStats.overallAccuracy ?? '–'}% de acierto · ${studyStats.totalAnswered} respondidas`} />
               {(() => {
                 const totalExams = history.length;
                 const avgScore = totalExams ? Math.round(history.reduce((s, h) => s + h.score, 0) / totalExams) : null;
@@ -1963,6 +1989,7 @@ export default function DashboardApp({
                       <StatBlock value={`${studyStats.overallAccuracy ?? '–'}%`} label="acierto global" />
                       {streak && (
                         <StatBlock
+                          className="col-span-2 sm:col-span-1"
                           value={
                             <span className="flex items-center gap-1.5">
                               <Flame className={cn('size-4', streak.todayDone ? 'fill-warning text-warning' : 'text-warning/60')} />
@@ -1996,9 +2023,7 @@ export default function DashboardApp({
         <Card>
           <CardContent>
             <details className="group">
-              <summary className="font-display mb-0 flex cursor-pointer list-none items-center gap-2 text-[19px] italic marker:content-none group-open:mb-3.5">
-                <IconSearch /> Buscar en el banco
-              </summary>
+              <SectionSummary icon={<IconSearch />} title="Buscar en el banco" subtitle={`Cualquier término en las ${meta.total} preguntas · Ctrl+K`} />
               {meta.sources.length > 1 && (
                 <div className="mb-3.5 flex flex-col gap-1.5">
                   <Label>Fuente</Label>
@@ -2056,9 +2081,7 @@ export default function DashboardApp({
         <Card id="section-history" className="anim-fade-up" style={{ animationDelay: "320ms" }}>
           <CardContent>
             <details className="group">
-              <summary className="font-display mb-0 flex cursor-pointer list-none items-center gap-2 text-[19px] italic marker:content-none group-open:mb-3.5">
-                <IconHistory /> Historial de exámenes
-              </summary>
+              <SectionSummary icon={<IconHistory />} title="Historial de exámenes" subtitle={loadingHistory ? 'Cargando…' : history.length === 0 ? 'Todavía no has terminado ningún examen' : `${history.length} ${history.length === 1 ? 'examen' : 'exámenes'} · el último, ${formatDate(history[0].created_at)}`} />
               {loadingHistory ? (
                 <p className="text-[13.5px] text-muted-foreground">Cargando…</p>
               ) : history.length === 0 ? (

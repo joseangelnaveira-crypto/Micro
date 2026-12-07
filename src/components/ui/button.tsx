@@ -25,7 +25,9 @@ const buttonVariants = cva(
       },
       block: {
         true: 'w-full',
-        false: 'w-auto',
+        // Sin clase: un 'w-auto' aquí pisaba el ancho de size="icon" (size-10) y los botones de
+        // icono salían como óvalos estrechos.
+        false: '',
       },
     },
     defaultVariants: {

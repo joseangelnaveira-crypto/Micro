@@ -6,6 +6,7 @@ import { useRef, useState } from 'react';
 import type { Question, ExamAttempt } from '@/lib/exam-types';
 import AnimatedNumber from '@/components/AnimatedNumber';
 import { cn } from '@/lib/utils';
+import { ChevronDown } from 'lucide-react';
 
 export function formatDuration(ms: number) {
   const totalSec = Math.max(0, Math.floor(ms / 1000));
@@ -36,14 +37,28 @@ export function AnimValue({ value }: { value: React.ReactNode }) {
   return <>{value}</>;
 }
 
-export function StatBlock({ value, label }: { value: React.ReactNode; label: string }) {
+export function StatBlock({ value, label, className }: { value: React.ReactNode; label: string; className?: string }) {
   return (
-    <div className="font-mono">
-      <b className="block text-[23px] font-bold leading-none tracking-tight tabular-nums">
-        {value === null ? <span className="skeleton inline-block h-[23px] w-14 align-top" aria-label="Cargando" /> : <AnimValue value={value} />}
+    <div className={className}>
+      <b className="block text-[24px] font-extrabold leading-none tracking-tight tabular-nums">
+        {value === null ? <span className="skeleton inline-block h-[24px] w-14 align-top" aria-label="Cargando" /> : <AnimValue value={value} />}
       </b>
-      <span className="text-[10.5px] uppercase tracking-[1px] text-muted-foreground">{label}</span>
+      <span className="mt-1.5 block text-[11px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">{label}</span>
     </div>
+  );
+}
+
+/** Cabecera de una sección plegable (<details>): icono, título, resumen de una línea y flecha que gira. */
+export function SectionSummary({ icon, title, subtitle }: { icon: React.ReactNode; title: string; subtitle?: React.ReactNode }) {
+  return (
+    <summary className="flex cursor-pointer list-none items-center gap-3 rounded-xl outline-none marker:content-none focus-visible:ring-[3px] focus-visible:ring-ring/40 group-open:mb-4 [&::-webkit-details-marker]:hidden">
+      <span className="flex size-10 flex-none items-center justify-center rounded-xl bg-secondary/10 text-secondary">{icon}</span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-[17px] font-extrabold leading-tight tracking-tight">{title}</span>
+        {subtitle && <span className="mt-0.5 block truncate text-[12.5px] text-muted-foreground">{subtitle}</span>}
+      </span>
+      <ChevronDown className="size-5 flex-none text-muted-foreground transition-transform duration-300 group-open:rotate-180" aria-hidden="true" />
+    </summary>
   );
 }
 
@@ -62,7 +77,12 @@ export function CompositionTags({ composition, className }: { composition: [stri
 export function TrendChart({ history }: { history: ExamAttempt[] }) {
   const [hover, setHover] = useState<number | null>(null);
   const svgRef = useRef<SVGSVGElement>(null);
-  const chrono = history.slice().reverse();
+  // Con muchos exámenes la gráfica se apelotona (sobre todo en móvil): por defecto los últimos 20.
+  const [range, setRange] = useState<'recent' | 'all'>('recent');
+  const all = history.slice().reverse();
+  const RECENT = 20;
+  const offset = range === 'all' || all.length <= RECENT ? 0 : all.length - RECENT;
+  const chrono = all.slice(offset);
   const n = chrono.length;
   if (n < 2) return null;
 
@@ -71,13 +91,14 @@ export function TrendChart({ history }: { history: ExamAttempt[] }) {
   const x = (i: number) => padL + (n === 1 ? plotW / 2 : (i / (n - 1)) * plotW);
   const y = (pct: number) => padT + plotH - (pct / 100) * plotH;
 
-  const scores = chrono.map(e => e.score);
+  // La media móvil se calcula sobre todos los exámenes y luego se recorta (así no cambia al filtrar).
+  const scores = all.map(e => e.score);
   const windowSize = 5;
   const movingAvg = scores.map((_, i) => {
     const start = Math.max(0, i - windowSize + 1);
     const slice = scores.slice(start, i + 1);
     return slice.reduce((a, b) => a + b, 0) / slice.length;
-  });
+  }).slice(offset);
   const avgPassMark = Math.round(chrono.reduce((s, e) => s + e.pass_mark, 0) / n);
 
   const scoreLine = chrono.map((e, i) => `${x(i).toFixed(1)},${y(e.score).toFixed(1)}`).join(' ');
@@ -136,9 +157,24 @@ export function TrendChart({ history }: { history: ExamAttempt[] }) {
       }`}>
         <span className="text-foreground">{insight}</span>
       </div>
-      <p className="mb-1.5 text-[13.5px] text-muted-foreground"><strong>Evolución de resultados:</strong></p>
+      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+        <p className="text-[13.5px] text-muted-foreground"><strong>Evolución de resultados</strong></p>
+        {all.length > RECENT && (
+          <div className="flex gap-1 rounded-full border border-border p-0.5" role="group" aria-label="Exámenes mostrados">
+            {([['recent', `Últimos ${RECENT}`], ['all', `Todos (${all.length})`]] as const).map(([k, label]) => (
+              <button
+                key={k} type="button" aria-pressed={range === k} onClick={() => { setRange(k); setHover(null); }}
+                className={cn('rounded-full px-2.5 py-1 text-[11.5px] font-semibold transition-colors', range === k ? 'bg-secondary text-secondary-foreground' : 'text-muted-foreground hover:text-foreground')}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
       <div className="relative">
         <svg
+          key={range}
           ref={svgRef}
           className="trend-svg trend-hit outline-none focus-visible:ring-[3px] focus-visible:ring-ring/40 rounded-lg"
           viewBox={`0 0 ${W} ${H}`}
@@ -175,7 +211,7 @@ export function TrendChart({ history }: { history: ExamAttempt[] }) {
               key={e.id}
               className={`trend-dot anim-fade ${e.score >= e.pass_mark ? 'ok' : 'ko'}`}
               style={{ animationDelay: `${600 + Math.min(i, 40) * 15}ms` }}
-              cx={x(i)} cy={y(e.score)} r={hover === i ? 6.5 : 4}
+              cx={x(i)} cy={y(e.score)} r={hover === i ? 7.5 : n <= 25 ? 5.5 : 4}
             />
           ))}
           <text className="trend-axis" x={padL} y={H - 8} textAnchor="start">{firstDate}</text>
